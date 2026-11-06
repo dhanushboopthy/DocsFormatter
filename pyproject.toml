@@ -20,15 +20,16 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-asyncio>=0.23", "respx>=0.21"]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "respx>=0.21", "playwright>=1.45"]
 
 [tool.setuptools.packages.find]
 include = ["app*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = '-m "not libreoffice"'   # run the LibreOffice tests with: pytest -m libreoffice
+addopts = '-m "not libreoffice and not browser"'   # opt in with: pytest -m libreoffice  /  pytest -m browser
 markers = [
   "libreoffice: needs soffice on PATH (cannot run inside the Claude sandbox)",
+  "browser: drives headless Chromium through Playwright (see tests/test_ui.py)",
   "samples: needs the sample .docx files in the project root",
 ]

@@ -12,40 +12,45 @@
 
     <section id="step-upload">
       <h2>1. Upload a packet</h2>
-      <form id="upload-form">
-        <label>Packet (.docx) <input type="file" name="file" accept=".docx" required></label>
+      <form id="upload-form" novalidate>
+        <label>Packet (.docx) <input type="file" name="file" accept=".docx"></label>
         <label>Level
-          <select name="level" id="level" required></select>
+          <select name="level" id="level"></select>
         </label>
         <label>Subject
-          <select name="subject" id="subject" required></select>
+          <select name="subject" id="subject"></select>
         </label>
-        <label>Week <input type="number" name="week" min="1" max="52" required></label>
+        <label>Week <input type="number" name="week" min="1" max="52"></label>
         <button type="submit">Convert</button>
       </form>
       <p id="upload-status" role="status"></p>
+      <button id="retry" type="button" hidden>Try again</button>
     </section>
 
     <section id="step-preview" hidden>
       <h2>2. New layout detected: review the preview</h2>
       <p>This layout is new. The preview shows structure only (no document text was sent to the AI).</p>
       <div id="preview-frame"></div>
-      <button id="approve-preview">Looks right, convert my file</button>
-
-      <h3>Not right? Tell us what to change</h3>
-      <p class="hint">Describe the layout problem. Do not paste document text.</p>
-      <ol id="chat-log"></ol>
-      <form id="chat-form">
-        <input type="text" id="chat-input" placeholder="e.g. Put the word list in 4 columns" required>
-        <button type="submit">Send</button>
-      </form>
+      <button id="approve-preview" type="button">Looks right, convert my file</button>
     </section>
 
     <section id="step-output" hidden>
       <h2>3. Result</h2>
       <ul id="validation"></ul>
-      <p><a id="download-docx" href="#">Download .docx</a> · <a id="view-pdf" href="#" target="_blank">View as PDF</a></p>
-      <button id="approve-output" hidden>Looks good, save this layout for future packets</button>
+      <p><a id="download-docx" href="#">Download .docx</a> <span id="pdf-part">· <a id="view-pdf" href="#" target="_blank">View as PDF</a></span></p>
+      <button id="approve-output" type="button" hidden>Looks good, save this layout for future packets</button>
+      <p id="saved-note" role="status" hidden></p>
+    </section>
+
+    <section id="step-chat" hidden>
+      <h3>Not right? Tell us what to change</h3>
+      <p class="hint">Describe the layout problem. Do not paste document text.</p>
+      <ol id="chat-log"></ol>
+      <form id="chat-form">
+        <input type="text" id="chat-input" placeholder="e.g. Put the word list in 4 columns">
+        <button type="submit">Send</button>
+      </form>
+      <p id="chat-error" class="error" role="alert"></p>
     </section>
   </main>
   <script src="/static/app.js" type="module"></script>

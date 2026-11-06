@@ -1,0 +1,251 @@
+"""Browser tests (piece 8b): the real server in a thread, driven by headless Chromium.
+
+Run with:  pytest -m browser
+Needs:     pip install playwright && PLAYWRIGHT_BROWSERS_PATH=./.browsers python -m playwright install chromium
+"""
+
+import os
+import re
+import shutil
+import socket
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+BROWSERS = ROOT / ".browsers"
+os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(BROWSERS))
+
+pytest.importorskip("playwright")
+from playwright.sync_api import expect, sync_playwright  # noqa: E402
+
+from app.ai_client import AiError  # noqa: E402
+from app.ai_client import draft_rulebook as real_draft  # noqa: E402
+
+SECOND = ROOT / "samples" / "second_example_suffixes.docx"
+pytestmark = [
+    pytest.mark.browser,
+    pytest.mark.skipif(not BROWSERS.exists(), reason="Chromium not installed in ./.browsers"),
+]
+expect.set_options(timeout=8000)
+CONVERT = "#upload-form button[type=submit]"
+
+
+# ---- fixtures: the real app on a free port, a browser, a page ------------------------------------
+
+@pytest.fixture
+def server(tmp_path, skin_path, monkeypatch):
+    import uvicorn
+
+    from app.config import settings
+    from app.main import app
+
+    rb_dir = tmp_path / "rulebooks"
+    rb_dir.mkdir()
+    shutil.copy(ROOT / "rulebooks" / "ela_prefix_spelling.v1.json", rb_dir)
+    monkeypatch.setattr(settings, "jobs_dir", tmp_path / "jobs")
+    monkeypatch.setattr(settings, "rulebooks_dir", rb_dir)
+    monkeypatch.setattr(settings, "skin_path", skin_path)
+    monkeypatch.setattr(settings, "check_pages", False)
+    monkeypatch.setattr(settings, "ai_mock", True)
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=srv.run, daemon=True)
+    thread.start()
+    deadline = time.time() + 10
+    while not srv.started and time.time() < deadline:
+        time.sleep(0.02)
+    assert srv.started, "server did not start"
+    yield f"http://127.0.0.1:{port}"
+    srv.should_exit = True
+    thread.join(5)
+
+
+@pytest.fixture(scope="session")
+def browser():
+    with sync_playwright() as p:
+        b = p.chromium.launch(args=["--no-sandbox"])
+        yield b
+        b.close()
+
+
+@pytest.fixture
+def page(browser, server):
+    context = browser.new_context(accept_downloads=True)
+    pg = context.new_page()
+    pg.goto(server)
+    yield pg
+    context.close()
+
+
+def upload(page, path, level="D", week="1"):
+    if path is not None:
+        page.set_input_files("input[name=file]", str(path))
+    page.select_option("#level", level)
+    page.fill("input[name=week]", week)
+    page.click(CONVERT)
+
+
+def preview_text(page) -> str:
+    return page.frame_locator("#preview-frame iframe").locator("body").inner_text()
+
+
+def chat(page, message):
+    page.fill("#chat-input", message)
+    page.click("#chat-form button")
+
+
+def reach_preview(page):
+    upload(page, SECOND, level="A", week="3")
+    expect(page.locator("#step-preview")).to_be_visible()
+
+
+# ---- the page --------------------------------------------------------------------------------------
+
+def test_page_loads_with_the_form_and_options(page):
+    expect(page).to_have_title("ELA Packet Formatter")
+    assert page.locator("#level option").all_inner_texts() == ["K", "A", "B", "C", "D"]
+    assert page.locator("#subject option").all_inner_texts() == ["ELA"]
+    for step in ("#step-preview", "#step-chat", "#step-output"):
+        expect(page.locator(step)).to_be_hidden()
+    assert "Do not paste document text" in page.locator("#step-chat .hint").text_content()
+
+
+def test_missing_file_is_asked_for(page):
+    upload(page, None)
+    expect(page.locator("#upload-status")).to_contain_text("choose")
+    expect(page.locator("#upload-status")).to_have_class(re.compile("error"))
+
+
+def test_form_errors_are_shown_inline(page, old_sample):
+    upload(page, old_sample, week="99")
+    status = page.locator("#upload-status")
+    expect(status).to_contain_text("Week must be a number")
+    expect(status).to_have_class(re.compile("error"))
+    expect(page.locator("#step-output")).to_be_hidden()
+
+
+def test_a_bad_file_is_explained(page, tmp_path):
+    bad = tmp_path / "x.docx"
+    bad.write_text("just text")
+    upload(page, bad)
+    expect(page.locator("#upload-status")).to_contain_text("not a valid Word file")
+
+
+# ---- known layout ----------------------------------------------------------------------------------
+
+def test_known_layout_goes_straight_to_the_result(page, old_sample):
+    upload(page, old_sample)
+    expect(page.locator("#step-output")).to_be_visible()
+    expect(page.locator("#step-preview")).to_be_hidden()
+    expect(page.locator("#approve-output")).to_be_hidden()
+    expect(page.locator("#validation")).to_contain_text("All checks passed")
+    expect(page.locator("#download-docx")).to_have_attribute("href", re.compile(r"/api/jobs/[0-9a-f]{32}/output\.docx$"))
+    with page.expect_download() as d:
+        page.click("#download-docx")
+    assert open(d.value.path(), "rb").read(2) == b"PK"
+
+
+# ---- unknown layout: preview, chat, approve ----------------------------------------------------------
+
+def test_unknown_layout_shows_a_structure_only_preview(page):
+    reach_preview(page)
+    expect(page.locator("#step-output")).to_be_hidden()
+    expect(page.locator("#step-chat")).to_be_visible()
+    text = preview_text(page)
+    assert "Structure preview" in text and "Table 5x3" in text
+    assert "joyful" not in text.lower() and "suffix" not in text.lower().replace("suffixes:", "")
+    assert "Level A" in text and "Week 3" in text
+
+
+def test_chat_revises_and_the_preview_updates(page):
+    reach_preview(page)
+    chat(page, "use 4 columns for the word list")
+    expect(page.locator("#chat-log li")).to_have_count(2)
+    assert page.locator("#chat-log li").first.inner_text() == "use 4 columns for the word list"
+    expect(page.locator("#chat-log li").nth(1)).to_contain_text("version 2")
+    expect(page.frame_locator("#preview-frame iframe").locator("body")).to_contain_text("4 columns")
+
+
+def test_a_refused_chat_message_is_explained_and_not_logged(page):
+    reach_preview(page)
+    chat(page, "make it prettier")
+    expect(page.locator("#chat-error")).to_contain_text("columns")
+    expect(page.locator("#chat-log li")).to_have_count(0)
+
+
+def test_approving_the_preview_shows_the_result_and_the_save_button(page):
+    reach_preview(page)
+    page.click("#approve-preview")
+    expect(page.locator("#step-output")).to_be_visible()
+    expect(page.locator("#step-preview")).to_be_hidden()
+    expect(page.locator("#approve-output")).to_be_visible()
+    expect(page.locator("#step-chat")).to_be_visible()  # feedback on the real output is still possible
+    expect(page.locator("#download-docx")).to_have_attribute("href", re.compile(r"output\.docx$"))
+
+
+def test_chat_on_the_real_output_reconverts(page):
+    reach_preview(page)
+    page.click("#approve-preview")
+    expect(page.locator("#step-output")).to_be_visible()
+    chat(page, "use 3 columns")
+    expect(page.locator("#chat-log li").nth(1)).to_contain_text("version 2")
+    expect(page.locator("#validation")).to_contain_text("All checks passed")
+
+
+def test_approving_the_output_saves_the_layout(page):
+    reach_preview(page)
+    page.click("#approve-preview")
+    page.click("#approve-output")
+    expect(page.locator("#saved-note")).to_contain_text("layout is saved")
+    expect(page.locator("#approve-output")).to_be_hidden()
+
+
+def test_the_same_layout_next_time_skips_the_preview(page, server):
+    reach_preview(page)
+    page.click("#approve-preview")
+    page.click("#approve-output")
+    expect(page.locator("#saved-note")).to_be_visible()
+    page.goto(server)
+    upload(page, SECOND, level="B", week="4")
+    expect(page.locator("#step-output")).to_be_visible()
+    expect(page.locator("#step-preview")).to_be_hidden()
+    expect(page.locator("#approve-output")).to_be_hidden()
+
+
+# ---- progress and failure ----------------------------------------------------------------------------
+
+def test_progress_is_shown_while_working(page, old_sample):
+    def slow(route):
+        time.sleep(0.8)
+        route.continue_()
+
+    page.route("**/api/jobs", slow)
+    upload(page, old_sample)
+    expect(page.locator("#upload-status")).to_contain_text("Uploading")
+    expect(page.locator(CONVERT)).to_be_disabled()
+    expect(page.locator("#step-output")).to_be_visible()
+    expect(page.locator(CONVERT)).to_be_enabled()
+
+
+def test_ai_failure_offers_try_again(page, monkeypatch):
+    calls = {"n": 0}
+
+    def flaky(meta):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise AiError("The AI service timed out. Please try again.")
+        return real_draft(meta)
+
+    monkeypatch.setattr("app.pipeline.draft_rulebook", flaky)
+    upload(page, SECOND, level="A", week="3")
+    expect(page.locator("#upload-status")).to_contain_text("timed out")
+    expect(page.locator("#retry")).to_be_visible()
+    page.click("#retry")
+    expect(page.locator("#step-preview")).to_be_visible()
+    expect(page.locator("#retry")).to_be_hidden()

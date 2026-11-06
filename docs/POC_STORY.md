@@ -67,8 +67,8 @@ Work is split into 8 pieces. For each piece: write failing tests, make them pass
 | 6 | T8 jobs and API for the known path | Done (`0b98171`) |
 | 7a | T9 + T10 metadata builder, privacy tests, AI client (mock and OpenRouter) | Done (`5eef5c5`) |
 | 7b | T11 + T12 placeholder preview, draft/preview/approve/chat flow | Done (`2585d97`) |
-| 8a | T0 synthetic second example (generator script + `samples/second_example_suffixes.docx`) | Done, awaiting commit |
-| 8b | T13 browser page + Playwright tests | |
+| 8a | T0 synthetic second example (generator script + `samples/second_example_suffixes.docx`) | Done (`4936d1a`) |
+| 8b | T13 browser page + Playwright tests | Done, awaiting commit |
 | 8c | T14 end-to-end tests, demo script, T15 docs update | |
 
 Decision: the second example (T0) is a **synthetic** packet we create. The client's allowed-edit list (B2)
