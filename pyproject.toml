@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ela-packet-formatter"
+version = "0.1.0"
+description = "Convert ELA homework packets to the fixed house style, with LLM-drafted rulebooks for unknown layouts"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.110",
+  "uvicorn[standard]>=0.29",
+  "python-multipart>=0.0.9",
+  "lxml>=5.0",
+  "defusedxml>=0.7",
+  "jsonschema>=4.21",
+  "httpx>=0.27",
+  "pydantic>=2.6",
+  "pydantic-settings>=2.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "respx>=0.21"]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+  "libreoffice: needs soffice on PATH",
+  "samples: needs the sample .docx files in the project root",
+]

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ELA Packet Formatter</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <main>
+    <h1>ELA Packet Formatter</h1>
+
+    <section id="step-upload">
+      <h2>1. Upload a packet</h2>
+      <form id="upload-form">
+        <label>Packet (.docx) <input type="file" name="file" accept=".docx" required></label>
+        <label>Level
+          <select name="level" id="level" required></select>
+        </label>
+        <label>Subject
+          <select name="subject" id="subject" required></select>
+        </label>
+        <label>Week <input type="number" name="week" min="1" max="52" required></label>
+        <button type="submit">Convert</button>
+      </form>
+      <p id="upload-status" role="status"></p>
+    </section>
+
+    <section id="step-preview" hidden>
+      <h2>2. New layout detected: review the preview</h2>
+      <p>This layout is new. The preview shows structure only (no document text was sent to the AI).</p>
+      <div id="preview-frame"></div>
+      <button id="approve-preview">Looks right, convert my file</button>
+
+      <h3>Not right? Tell us what to change</h3>
+      <p class="hint">Describe the layout problem. Do not paste document text.</p>
+      <ol id="chat-log"></ol>
+      <form id="chat-form">
+        <input type="text" id="chat-input" placeholder="e.g. Put the word list in 4 columns" required>
+        <button type="submit">Send</button>
+      </form>
+    </section>
+
+    <section id="step-output" hidden>
+      <h2>3. Result</h2>
+      <ul id="validation"></ul>
+      <p><a id="download-docx" href="#">Download .docx</a> · <a id="view-pdf" href="#" target="_blank">View as PDF</a></p>
+      <button id="approve-output" hidden>Looks good, save this layout for future packets</button>
+    </section>
+  </main>
+  <script src="/static/app.js" type="module"></script>
+</body>
+</html>

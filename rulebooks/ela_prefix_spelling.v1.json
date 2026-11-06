@@ -1,0 +1,48 @@
+{
+  "rulebook_id": "ela_prefix_spelling",
+  "version": 1,
+  "status": "draft",
+  "created_by": "hand",
+  "fingerprint": {
+    "hash": "TODO-computed-by-fingerprint.py",
+    "roles": [
+      "title", "subtitle", "intro_text", "definition_line+",
+      "section_heading", "word_list_item+", "intro_text",
+      "section_heading", "directions", "sort_table",
+      "section_heading", "directions", "practice_row+",
+      "section_heading", "directions", "practice_row+",
+      "section_heading", "directions", "matching_item+",
+      "section_heading", "directions", "build_item+",
+      "section_heading", "directions", "fill_blank_item+",
+      "section_heading", "directions", "proofreading_block+",
+      "section_heading", "directions", "check_up_item+",
+      "section_heading", "directions", "writing_prompt",
+      "section_heading", "directions", "choice_item+"
+    ]
+  },
+  "skin": "skin/template.docx",
+  "header_footer": {
+    "level": "form.level",
+    "subject": "form.subject",
+    "week": "form.week"
+  },
+  "layout": {
+    "page": {
+      "size": "letter",
+      "margins_in": {"top": 1.0, "right": 1.0, "bottom": 1.0, "left": 1.0}
+    },
+    "body_font": {"family": "from_skin", "size_pt": 12},
+    "paragraph_spacing_pt": {"before": 0, "after": 6},
+    "line_spacing": 1.08
+  },
+  "allowed_edits": ["drop_label", "renumber", "collapse_repeated_blanks", "reorder"],
+  "rules": [
+    {"id": "r_title", "match": {"role": "title"}, "op": "set_paragraph_style", "args": {"style": "from_skin:Title"}},
+    {"id": "r_heading", "match": {"role": "section_heading"}, "op": "set_paragraph_style", "args": {"style": "from_skin:Heading1"}},
+    {"id": "r_heading_keep", "match": {"role": "section_heading"}, "op": "keep_with_next", "args": {}, "continue": true},
+    {"id": "r_words", "match": {"role": "word_list_item+"}, "op": "move_to_table", "args": {"columns": 3, "border": false}},
+    {"id": "r_directions", "match": {"role": "directions"}, "op": "drop_label", "args": {"label_role": "directions_prefix"}},
+    {"id": "r_number", "match": {"role": "section_heading"}, "op": "renumber", "args": {"scheme": "1)"}, "continue": true},
+    {"id": "r_practice", "match": {"role": "practice_row+"}, "op": "collapse_repeated_blanks", "args": {"from": 3, "to": 1}}
+  ]
+}
