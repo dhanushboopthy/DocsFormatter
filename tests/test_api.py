@@ -58,7 +58,7 @@ def test_known_layout_converts_and_validates(client, old_sample):
     body = r.json()
     assert body["state"] == "OUTPUT_VALIDATED"
     assert body["report"]["ok"] is True and body["report"]["errors"] == []
-    assert body["rulebook"] == {"id": "ela_prefix_spelling", "version": 1}
+    assert body["rulebook"] == {"id": "ela_prefix_spelling", "version": 1, "status": "approved"}
     assert body["downloads"]["docx"] == f"/api/jobs/{body['id']}/output.docx"
 
 
@@ -131,17 +131,19 @@ def test_unknown_job_is_404(client):
     assert client.get("/api/jobs/not-an-id").status_code == 404
 
 
-# ---- unknown layout stops here until the AI path exists (piece 7) -------------------------------
+# ---- an unknown layout is not converted until the user approves (full flow: test_flow.py) -------
 
-def test_unknown_layout_stops_at_fingerprinted(client, make_docx):
+def test_unknown_layout_gets_a_draft_to_preview_not_a_download(client, make_docx, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "ai_mock", True)
     odd = make_docx("odd.docx", parts={"word/document.xml": doc(
         p("Totally different", "Heading1", True, 16), p("just some prose"),
     )})
     body = post(client, odd).json()
-    assert body["state"] == "FINGERPRINTED"
-    assert body["rulebook"] is None
+    assert body["state"] == "PREVIEW_PENDING"
+    assert body["rulebook"]["status"] == "draft"
     assert body["downloads"] == {"docx": None, "pdf": None}
-    assert "new layout" in " ".join(body["messages"])
 
 
 # ---- with LibreOffice (pytest -m libreoffice; cannot run inside the sandbox) -------------------

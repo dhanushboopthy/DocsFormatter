@@ -65,8 +65,8 @@ Work is split into 8 pieces. For each piece: write failing tests, make them pass
 | 4b | T5 + T6 body builder, declared edits, output file for Example 1 | Done (`60bd28d`) |
 | 5 | T7 output validation | Done (`d7d1e0f`) |
 | 6 | T8 jobs and API for the known path | Done (`0b98171`) |
-| 7a | T9 + T10 metadata builder, privacy tests, AI client (mock and OpenRouter) | Done, awaiting commit |
-| 7b | T11 + T12 placeholder preview, draft/preview/approve/chat flow | |
+| 7a | T9 + T10 metadata builder, privacy tests, AI client (mock and OpenRouter) | Done (`5eef5c5`) |
+| 7b | T11 + T12 placeholder preview, draft/preview/approve/chat flow | Done, awaiting commit |
 | 8 | T0 synthetic second example, T13 UI, T14 end-to-end and demo, T15 docs | |
 
 Decision: the second example (T0) is a **synthetic** packet we create. The client's allowed-edit list (B2)

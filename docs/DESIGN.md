@@ -232,6 +232,7 @@ See [RULEBOOK_SPEC.md](RULEBOOK_SPEC.md).
 |---|---|
 | `POST /api/jobs` | Multipart: file, level, subject, week. Runs validation and fingerprint. Returns `job_id`, state, and either `rulebook_id` (hit) or a drafted rulebook (miss) |
 | `GET /api/jobs/{id}` | State, validation messages, warnings |
+| `POST /api/jobs/{id}/retry` | Try the AI draft again after it failed (the upload is kept) |
 | `GET /api/jobs/{id}/preview` | Placeholder preview HTML for a drafted rulebook |
 | `POST /api/jobs/{id}/preview/approve` | Approve the preview; run the transform |
 | `POST /api/jobs/{id}/chat` | Body `{message}`. Revises the rulebook; returns a new preview |

@@ -43,6 +43,10 @@ class Job:
     rulebook_id: str | None = None
     rulebook_version: int | None = None
     report: dict = field(default_factory=dict)  # the output validation result, for the API
+    input_file: str | None = None               # name of the saved upload inside the job directory
+    draft: dict | None = None                   # the AI draft while it is only being previewed (not stored yet)
+    rulebook_status: str | None = None          # "draft" until the user approves the real output
+    chat: list[dict] = field(default_factory=list)  # [{"from": "user" | "system", "text": ...}]
 
 
 def create_job(jobs_dir: Path) -> Job:
@@ -63,6 +67,10 @@ def save_job(job: Job) -> None:
         "rulebook_id": job.rulebook_id,
         "rulebook_version": job.rulebook_version,
         "report": job.report,
+        "input_file": job.input_file,
+        "draft": job.draft,
+        "rulebook_status": job.rulebook_status,
+        "chat": job.chat,
     }
     (job.dir / "job.json").write_text(json.dumps(data, indent=2) + "\n")
 
@@ -80,6 +88,8 @@ def load_job(jobs_dir: Path, job_id: str) -> Job:
         id=data["id"], dir=job_dir, state=State(data["state"]), form=data["form"],
         messages=data["messages"], rulebook_id=data["rulebook_id"],
         rulebook_version=data["rulebook_version"], report=data.get("report", {}),
+        input_file=data.get("input_file"), draft=data.get("draft"),
+        rulebook_status=data.get("rulebook_status"), chat=data.get("chat", []),
     )
 
 

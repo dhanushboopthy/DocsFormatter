@@ -6,7 +6,7 @@ import pytest
 
 from app.fingerprint import Fingerprint, build_fingerprint, extract_blocks
 from app.rulebook_schema import RulebookError
-from app.rulebook_store import lookup_approved, next_version, promote, save
+from app.rulebook_store import load, lookup_approved, next_version, promote, save
 
 ROLES = ("title", "numbered_item+")
 
@@ -85,6 +85,15 @@ def test_promote_uses_sidecar_and_never_edits_the_rulebook(committed_rulebook, t
     assert path.read_bytes() == before  # rulebook file untouched
     assert (tmp_path / "demo.v1.status.json").exists()
     assert lookup_approved(fp(), tmp_path)["version"] == 1
+
+
+def test_load_returns_the_saved_rulebook_with_its_sidecar_status(committed_rulebook, tmp_path):
+    save(make(committed_rulebook, status="draft"), tmp_path)
+    assert load("demo", 1, tmp_path)["status"] == "draft"
+    promote("demo", 1, tmp_path)
+    assert load("demo", 1, tmp_path)["status"] == "approved"
+    with pytest.raises(FileNotFoundError):
+        load("demo", 9, tmp_path)
 
 
 def test_promote_missing_version_raises(tmp_path):

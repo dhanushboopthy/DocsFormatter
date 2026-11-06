@@ -41,6 +41,14 @@ def _all(rulebooks_dir: Path) -> list[dict]:
     return [_load(p) for p in sorted(rulebooks_dir.iterdir()) if _FILE.match(p.name)]
 
 
+def load(rulebook_id: str, version: int, rulebooks_dir: Path) -> dict:
+    """A specific stored rulebook, with its sidecar status applied. Raises FileNotFoundError."""
+    path = _path(rulebook_id, version, rulebooks_dir)
+    if not path.exists():
+        raise FileNotFoundError(f"{path.name} not found")
+    return _load(path)
+
+
 def lookup_approved(fp: Fingerprint, rulebooks_dir: Path) -> dict | None:
     """Return the newest approved rulebook whose fingerprint matches, else None. Never a draft."""
     found = [

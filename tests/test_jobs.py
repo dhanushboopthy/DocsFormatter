@@ -24,6 +24,10 @@ def test_save_and_load_round_trip(tmp_path):
     job.messages = ["hello"]
     job.rulebook_id, job.rulebook_version = "ela_prefix_spelling", 1
     job.report = {"ok": True}
+    job.input_file = "input.docx"
+    job.draft = {"rulebook_id": "x", "version": 2}
+    job.rulebook_status = "draft"
+    job.chat = [{"from": "user", "text": "use 4 columns"}]
     save_job(job)
 
     loaded = load_job(tmp_path, job.id)
@@ -32,6 +36,10 @@ def test_save_and_load_round_trip(tmp_path):
     assert loaded.messages == ["hello"]
     assert (loaded.rulebook_id, loaded.rulebook_version) == ("ela_prefix_spelling", 1)
     assert loaded.report == {"ok": True}
+    assert loaded.input_file == "input.docx"
+    assert loaded.draft == {"rulebook_id": "x", "version": 2}
+    assert loaded.rulebook_status == "draft"
+    assert loaded.chat == [{"from": "user", "text": "use 4 columns"}]
     assert (job.dir / "job.json").exists()
 
 

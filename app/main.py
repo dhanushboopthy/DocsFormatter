@@ -1,7 +1,7 @@
 """FastAPI app. Routes mirror docs/DESIGN.md section 10.
 
-Implemented: options, create job (known-layout path), job status, downloads.
-Still stubs (501): preview, approvals, chat (piece 7).
+Errors: 422 bad form values or an AI refusal, 400 bad upload, 409 action not allowed in this state,
+404 unknown job. Processing runs inside the request (quick POC); the UI shows progress.
 """
 
 from __future__ import annotations
@@ -10,11 +10,12 @@ import shutil
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from app import pipeline
+from app.ai_client import AiError
 from app.config import settings
 from app.jobs import Job, State, create_job, delete_job, load_job, save_job
 
@@ -22,15 +23,11 @@ app = FastAPI(title="ELA Packet Formatter", version="0.1.0")
 
 STATIC_DIR = Path(__file__).parent / "static"
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-SERVABLE = (State.OUTPUT_VALIDATED, State.DELIVERED)
+SERVABLE = pipeline.SERVABLE
 
 
 class ChatBody(BaseModel):
     message: str
-
-
-def _todo(name: str):
-    raise HTTPException(status_code=501, detail=f"{name} not implemented yet")
 
 
 def _job_or_404(job_id: str) -> Job:
@@ -48,7 +45,12 @@ def _job_response(job: Job) -> dict:
         "state": job.state.value,
         "messages": job.messages,
         "report": job.report or None,
-        "rulebook": {"id": job.rulebook_id, "version": job.rulebook_version} if job.rulebook_id else None,
+        "rulebook": (
+            {"id": job.rulebook_id, "version": job.rulebook_version, "status": job.rulebook_status}
+            if job.rulebook_id else None
+        ),
+        "preview": f"{base}/preview" if job.state is State.PREVIEW_PENDING else None,
+        "chat": job.chat,
         "downloads": {
             "docx": f"{base}/output.docx" if servable and (job.dir / "output.docx").exists() else None,
             "pdf": f"{base}/output.pdf" if servable and (job.dir / "output.pdf").exists() else None,
@@ -107,24 +109,39 @@ def get_job(job_id: str) -> dict:
     return _job_response(_job_or_404(job_id))
 
 
+def _state_guard(action, job: Job):
+    """Run a pipeline action, mapping its errors to HTTP: wrong state 409, AI refusal 422."""
+    try:
+        return action(job)
+    except pipeline.StateError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except (AiError, ValueError) as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+@app.post("/api/jobs/{job_id}/retry")
+def retry_draft(job_id: str) -> dict:
+    return _job_response(_state_guard(pipeline.retry, _job_or_404(job_id)))
+
+
 @app.get("/api/jobs/{job_id}/preview")
-def get_preview(job_id: str):
-    _todo("GET /api/jobs/{id}/preview")
+def get_preview(job_id: str) -> HTMLResponse:
+    return HTMLResponse(_state_guard(pipeline.preview_html, _job_or_404(job_id)))
 
 
 @app.post("/api/jobs/{job_id}/preview/approve")
-def approve_preview(job_id: str):
-    _todo("POST /api/jobs/{id}/preview/approve")
+def approve_preview(job_id: str) -> dict:
+    return _job_response(_state_guard(pipeline.approve_preview, _job_or_404(job_id)))
 
 
 @app.post("/api/jobs/{job_id}/chat")
-def chat(job_id: str, body: ChatBody):
-    _todo("POST /api/jobs/{id}/chat")
+def chat(job_id: str, body: ChatBody) -> dict:
+    return _job_response(_state_guard(lambda job: pipeline.chat(job, body.message), _job_or_404(job_id)))
 
 
 @app.post("/api/jobs/{job_id}/output/approve")
-def approve_output(job_id: str):
-    _todo("POST /api/jobs/{id}/output/approve")
+def approve_output(job_id: str) -> dict:
+    return _job_response(_state_guard(pipeline.approve_output, _job_or_404(job_id)))
 
 
 def _download(job_id: str, filename: str, media_type: str) -> FileResponse:
