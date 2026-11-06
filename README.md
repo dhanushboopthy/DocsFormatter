@@ -31,6 +31,9 @@ pytest
 
 Requires LibreOffice (`soffice`) on `PATH` for page counts and "does it open" checks.
 
+Client files (`*.docx`) are not in git. Put the two samples in the project root and the New file
+copy at `skin/template.docx` before running the sample tests; tests skip when they are missing.
+
 ## Layout
 
 ```
