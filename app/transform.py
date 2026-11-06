@@ -23,6 +23,7 @@ from pathlib import Path
 from lxml import etree
 
 from app.docx_parts import NS, W_NS, open_package, read_parts, write_package
+from app.edits import blanks_span, label_span, number_span
 from app.fingerprint import extract_blocks
 from app.rulebook_schema import ALLOWED_EDIT_OPS
 
@@ -34,9 +35,6 @@ SUBJECT_LABELS = {"ELA": "English"}
 
 # Run formatting that fights the skin's styles; bold / italic / underline are kept.
 _STRIP_RUN_FORMAT = {"rFonts", "sz", "szCs", "color", "shd", "highlight", "lang", "kern", "position"}
-_LABEL = re.compile(r"\s*[A-Za-z][A-Za-z ]{1,19}:\s+")
-_LEADING_NUMBER = re.compile(r"\s*(\d+)\.(?=\s)")
-_BLANK = re.compile(r"_{3,}")
 _TEXT_WIDTH_TWIPS = 9360  # 6.5 inch of text width on a letter page with 1 inch margins
 
 
@@ -125,29 +123,26 @@ def apply_header_footer(skin_parts: dict[str, bytes], form: FormValues) -> dict[
 # ---- the declared content edits (each returns True only if it changed the text) -------------
 
 def _drop_label(p: etree._Element) -> bool:
-    m = _LABEL.match(_text(p))
-    if not m:
+    span = label_span(_text(p))
+    if not span:
         return False
-    _replace_span(p, 0, m.end(), "")
+    _replace_span(p, *span, "")
     return True
 
 
 def _renumber(p: etree._Element) -> bool:
-    m = _LEADING_NUMBER.match(_text(p))
-    if not m:
+    span = number_span(_text(p))
+    if not span:
         return False
-    _replace_span(p, m.end(1), m.end(1) + 1, ")")
+    _replace_span(p, *span, ")")
     return True
 
 
 def _collapse_blanks(p: etree._Element, from_: int, to: int) -> bool:
-    groups = list(_BLANK.finditer(_text(p)))
-    if len(groups) < from_ or to < 1:
+    span = blanks_span(_text(p), from_, to)
+    if not span:
         return False
-    start, end = groups[to - 1].end(), groups[-1].end()
-    if end <= start:
-        return False
-    _replace_span(p, start, end, "")
+    _replace_span(p, *span, "")
     return True
 
 

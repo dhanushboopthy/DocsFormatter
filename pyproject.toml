@@ -27,7 +27,8 @@ include = ["app*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = '-m "not libreoffice"'   # run the LibreOffice tests with: pytest -m libreoffice
 markers = [
-  "libreoffice: needs soffice on PATH",
+  "libreoffice: needs soffice on PATH (cannot run inside the Claude sandbox)",
   "samples: needs the sample .docx files in the project root",
 ]

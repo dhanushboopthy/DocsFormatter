@@ -1,9 +1,33 @@
-"""Output validation. Checks listed in docs/DESIGN.md section 8. (Decision D2)"""
+"""Output validation. (Decision D2) A failing report means the file is never offered for download.
+
+Checks: package integrity, default header/footer values and watermark images, tables, the content
+rule (every Old text is present verbatim or explained by a declared edit), and, via LibreOffice,
+that the file opens plus page counts. Quick-POC scope: plain subprocess timeout for LibreOffice.
+"""
 
 from __future__ import annotations
 
+import itertools
+import os
+import posixpath
+import re
+import signal
+import subprocess
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from app.config import settings
+from app.docx_parts import NS, R_NS, W_NS, DocxError, open_package
+from app.edits import DEFAULT_COLLAPSE, apply_edits
+from app.transform import SUBJECT_LABELS
+
+W = "{%s}" % W_NS
+_CT = "{http://schemas.openxmlformats.org/package/2006/content-types}"
+
+
+class OutputError(Exception):
+    """LibreOffice failed, hung, or produced something unreadable. Message is safe to show."""
 
 
 @dataclass
@@ -11,23 +35,223 @@ class OutputReport:
     ok: bool = True
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
-    missing_text: list[str] = field(default_factory=list)  # Old text neither present nor covered by an allowed edit
+    missing_text: list[str] = field(default_factory=list)  # Old text neither present nor explained by a declared edit
     old_pages: int | None = None
     new_pages: int | None = None          # LibreOffice count: approximate
     page_reduction: float | None = None
 
 
-def convert_to_pdf(docx: Path, out_dir: Path, timeout_s: int) -> Path:
-    """soffice --headless with a per-job -env:UserInstallation profile; kill the process group on timeout."""
-    raise NotImplementedError
+def _paragraph_texts(docx: Path) -> list[str]:
+    """Text of every paragraph in the body, including those inside table cells."""
+    pkg = open_package(docx)
+    try:
+        body = pkg.xml("word/document.xml").find("w:body", NS)
+    finally:
+        pkg.close()
+    return ["".join(t.text or "" for t in p.iter(W + "t")) for p in body.iter(W + "p")]
+
+
+# ---- package integrity ------------------------------------------------------------------------
+
+def check_package(docx: Path) -> list[str]:
+    try:
+        pkg = open_package(docx)
+    except DocxError as e:
+        return [str(e)]
+    errs: list[str] = []
+    try:
+        roots = {}
+        for name in pkg.names:
+            if name.endswith((".xml", ".rels")):
+                try:
+                    roots[name] = pkg.xml(name)
+                except DocxError as e:
+                    errs.append(str(e))
+
+        types = roots.get("[Content_Types].xml")
+        if types is not None:
+            defaults = {d.get("Extension", "").lower() for d in types.findall(_CT + "Default")}
+            overrides = {o.get("PartName", "").lstrip("/") for o in types.findall(_CT + "Override")}
+            for name in pkg.names:
+                ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+                if name != "[Content_Types].xml" and not name.endswith("/") and name not in overrides and ext not in defaults:
+                    errs.append(f"{name} has no content type declared")
+
+        names = set(pkg.names)
+        for name, root in roots.items():
+            if not name.endswith(".rels"):
+                continue
+            source_dir = "" if name == "_rels/.rels" else posixpath.dirname(posixpath.dirname(name))
+            for rel in root:
+                if rel.get("TargetMode") == "External":
+                    continue
+                target = rel.get("Target", "")
+                resolved = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join(source_dir, target))
+                if resolved not in names:
+                    errs.append(f"relationship {rel.get('Id')} in {name} points to missing part {resolved}")
+    finally:
+        pkg.close()
+    return errs
+
+
+# ---- header, footer, watermark ---------------------------------------------------------------
+
+def _default_part(pkg, kind: str) -> str | None:
+    """Part name of the default header/footer, resolved through the page setup and relationships."""
+    doc = pkg.xml("word/document.xml")
+    ref = doc.find(f".//w:sectPr/w:{kind}Reference[@w:type='default']", NS)
+    if ref is None:
+        return None
+    rid = ref.get("{%s}id" % R_NS)
+    for rel in pkg.xml("word/_rels/document.xml.rels"):
+        if rel.get("Id") == rid:
+            return posixpath.normpath(posixpath.join("word", rel.get("Target")))
+    return None
+
+
+def check_header_footer(docx: Path, form: dict) -> list[str]:
+    pkg = open_package(docx)
+    errs: list[str] = []
+    try:
+        header_name, footer_name = _default_part(pkg, "header"), _default_part(pkg, "footer")
+        if header_name is None or header_name not in pkg.names:
+            return ["the document has no default header"]
+        if footer_name is None or footer_name not in pkg.names:
+            return ["the document has no default footer"]
+        header, footer = pkg.xml(header_name), pkg.xml(footer_name)
+    finally:
+        pkg.close()
+
+    def text(root) -> str:
+        return "\n".join("".join(t.text or "" for t in p.iter(W + "t")) for p in root.iter(W + "p"))
+
+    levels = re.findall(r"Level\s+(\S+)", text(header))
+    if levels != [str(form["level"])]:
+        errs.append(f"the header should show 'Level {form['level']}' exactly once (found {levels})")
+    label = SUBJECT_LABELS.get(form["subject"], form["subject"])
+    if text(header).count(label) != 1:
+        errs.append(f"the header should show '{label}' exactly once")
+    weeks = re.findall(r"Week\s+(\d+)", text(footer))
+    if weeks != [str(form["week"])]:
+        errs.append(f"the footer should show 'Week {form['week']}' exactly once (found {weeks})")
+    if header.find(".//w:drawing", NS) is None and header.find(".//w:pict", NS) is None:
+        errs.append("the default header has no watermark or logo images")
+    return errs
+
+
+# ---- tables ------------------------------------------------------------------------------------
+
+def check_structure(input_docx: Path, output_docx: Path) -> list[str]:
+    def count(path: Path, tag: str) -> int:
+        pkg = open_package(path)
+        try:
+            return len(list(pkg.xml("word/document.xml").find("w:body", NS).iter(W + tag)))
+        finally:
+            pkg.close()
+
+    errs = []
+    for tag, label in (("tbl", "tables"), ("drawing", "images")):
+        old, new = count(input_docx, tag), count(output_docx, tag)
+        if new < old:
+            errs.append(f"the output has {new} {label} but the original has {old}")
+    return errs
+
+
+# ---- content rule (decision D2) --------------------------------------------------------------
+
+def _collapse_args(rulebook: dict) -> tuple[int, int]:
+    for rule in rulebook.get("rules", []):
+        if rule.get("op") == "collapse_repeated_blanks":
+            args = rule.get("args", {})
+            return int(args.get("from", DEFAULT_COLLAPSE[0])), int(args.get("to", DEFAULT_COLLAPSE[1]))
+    return DEFAULT_COLLAPSE
+
+
+def _norm(text: str) -> str:
+    return " ".join(text.split())
+
+
+def missing_old_text(input_docx: Path, output_docx: Path, applied_edits: list[str], rulebook: dict) -> list[str]:
+    """Old paragraphs/cells that are neither in the output verbatim nor explained by a declared edit.
+    Each output line can account for one Old line. Reading order is not checked."""
+    collapse = _collapse_args(rulebook)
+    remaining = Counter(_norm(t) for t in _paragraph_texts(output_docx))
+    subsets = [list(c) for r in range(len(applied_edits) + 1) for c in itertools.combinations(applied_edits, r)]
+    missing: list[str] = []
+    for text in _paragraph_texts(input_docx):
+        if not text.strip():
+            continue
+        variants = list(dict.fromkeys(_norm(apply_edits(text, s, collapse)) for s in subsets))
+        for v in variants:
+            if remaining[v] > 0:
+                remaining[v] -= 1
+                break
+        else:
+            missing.append(text.strip())
+    return missing
+
+
+# ---- LibreOffice -------------------------------------------------------------------------------
+
+def convert_to_pdf(docx: Path, out_dir: Path, timeout_s: float) -> Path:
+    """Convert with headless LibreOffice. Plain timeout; its process group is killed if it hangs."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    profile = (out_dir / "lo_profile").resolve()
+    cmd = ["soffice", "--headless", "--norestore", f"-env:UserInstallation=file://{profile}",
+           "--convert-to", "pdf", "--outdir", str(out_dir), str(docx)]
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except FileNotFoundError as e:
+        raise OutputError("LibreOffice (soffice) is not installed on this machine") from e
+    try:
+        proc.wait(timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+        raise OutputError(f"LibreOffice timed out after {timeout_s:g}s while opening the file")
+    pdf = out_dir / (Path(docx).stem + ".pdf")
+    if not pdf.exists():
+        raise OutputError("LibreOffice could not open the file")
+    return pdf
 
 
 def count_pdf_pages(pdf: Path) -> int:
-    raise NotImplementedError
+    n = len(re.findall(rb"/Type\s*/Page(?![s\w])", Path(pdf).read_bytes()))
+    if n == 0:
+        raise OutputError("could not read the page count from the PDF")
+    return n
 
+
+def _add_pages(report: OutputReport, input_docx: Path, output_docx: Path, work_dir: Path) -> None:
+    try:
+        old = count_pdf_pages(convert_to_pdf(input_docx, work_dir / "old", settings.lo_timeout_s))
+        new = count_pdf_pages(convert_to_pdf(output_docx, work_dir / "new", settings.lo_timeout_s))
+    except OutputError as e:
+        report.errors.append(str(e))
+        return
+    report.old_pages, report.new_pages = old, new
+    report.page_reduction = 1 - new / old
+    target = settings.page_reduction_target
+    if report.page_reduction < target:
+        report.warnings.append(
+            f"Only {report.page_reduction:.0%} fewer pages ({old} to {new}); the target is {target:.0%}. "
+            "Page counts are approximate (LibreOffice)."
+        )
+
+
+# ---- the whole report --------------------------------------------------------------------------
 
 def validate_output(input_docx: Path, output_docx: Path, applied_edits: list[str], rulebook: dict,
-                    form: dict, work_dir: Path) -> OutputReport:
-    """TODO: package integrity, header/footer + watermark present, content rules (D2),
-    tables/images/rels, LibreOffice opens, page saving (warn below target), form values once."""
-    raise NotImplementedError
+                    form: dict, work_dir: Path, *, with_pages: bool = True) -> OutputReport:
+    report = OutputReport()
+    report.errors += check_package(output_docx)
+    if not report.errors:
+        report.errors += check_header_footer(output_docx, form)
+        report.errors += check_structure(input_docx, output_docx)
+        report.missing_text = missing_old_text(input_docx, output_docx, applied_edits, rulebook)
+        if report.missing_text:
+            report.errors.append(f"{len(report.missing_text)} piece(s) of the original text are missing from the output")
+    if not report.errors and with_pages:
+        _add_pages(report, input_docx, output_docx, work_dir)
+    report.ok = not report.errors
+    return report

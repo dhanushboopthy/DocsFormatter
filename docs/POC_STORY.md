@@ -62,8 +62,8 @@ Work is split into 8 pieces. For each piece: write failing tests, make them pass
 | 2 | T2 fingerprint | Done (`6b07a1b`) |
 | 3 | T3 rulebook schema (light) + T4 store | Done (`bf24fda`) |
 | 4a | T5 header and footer values | Done (`2400959`) |
-| 4b | T5 + T6 body builder, declared edits, output file for Example 1 | Done, awaiting commit |
-| 5 | T7 output validation | |
+| 4b | T5 + T6 body builder, declared edits, output file for Example 1 | Done (`60bd28d`) |
+| 5 | T7 output validation | Done, awaiting commit |
 | 6 | T8 jobs and API for the known path | |
 | 7 | T9 to T12 metadata/privacy test, AI draft (mock first), preview, approval flow | |
 | 8 | T0 synthetic second example, T13 UI, T14 end-to-end and demo, T15 docs | |
