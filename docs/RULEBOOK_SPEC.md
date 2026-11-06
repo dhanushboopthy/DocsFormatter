@@ -18,7 +18,7 @@ Revisions are new files. Nothing is overwritten.
   "created_by": "hand",
   "fingerprint": {
     "hash": "<sha256 of collapsed role sequence>",
-    "roles": ["title", "subtitle", "intro_text", "definition_line+", "section_heading", "word_list_item+", "..."]
+    "roles": ["title", "plain_text+", "subsection_heading", "table_4col", "section_heading", "directions", "numbered_item+", "..."]
   },
   "skin": "skin/template.docx",
   "header_footer": {
@@ -35,7 +35,7 @@ Revisions are new files. Nothing is overwritten.
   "allowed_edits": ["drop_label", "renumber", "collapse_repeated_blanks"],
   "rules": [
     {"id": "r1", "match": {"role": "title"}, "op": "set_paragraph_style", "args": {"style": "from_skin:Title"}},
-    {"id": "r2", "match": {"role": "word_list_item+"}, "op": "move_to_table", "args": {"columns": 3}},
+    {"id": "r2", "match": {"role": "numbered_item+"}, "op": "side_by_side", "args": {"columns": 2}, "continue": true},
     {"id": "r3", "match": {"role": "directions"}, "op": "drop_label", "args": {"label_role": "directions_prefix"}}
   ]
 }
@@ -45,10 +45,10 @@ Revisions are new files. Nothing is overwritten.
 |---|---|
 | `rulebook_id` | `[a-z0-9_]+`, stable across versions |
 | `version` | Integer, starts at 1 |
-| `status` | `draft` or `approved` (D4) |
+| `status` | `draft` or `approved` (D4). The value in the file is the status when it was saved; a sidecar `<id>.v<N>.status.json` overrides it after promotion (the file itself is never edited) |
 | `created_by` | `hand`, `ai`, or `ai+chat` |
 | `fingerprint` | Hash and role sequence (see DESIGN section 6) |
-| `skin` | Path inside the repo, allowlisted to `skin/` |
+| `skin` | Path inside the repo, `skin/...` (the path check is cut for the POC; the transform uses `SKIN_PATH`) |
 | `header_footer` | Where the Level, Subject and Week values come from; only `form.*` is allowed |
 | `layout` | Numbers only; every value is range-checked (section 4) |
 | `allowed_edits` | The D2 list of content edits this rulebook may perform |
@@ -74,8 +74,14 @@ An unknown `op` is a schema error. Initial set (to be refined with more samples)
 | `reorder` | `by` (`source_order` or role order) | Change order of blocks (allowed edit) |
 
 `allowed_edit` ops (`renumber`, `drop_label`, `collapse_repeated_blanks`, `reorder`) change content
-shape and must appear in `allowed_edits`. `validate_out` uses that list to explain, and permit,
-the differences between Old and output text.
+shape and must appear in `allowed_edits`. `validate_out` uses the edits that actually fired
+(`TransformResult.applied_edits`) to explain, and permit, the differences between Old and output text.
+
+**Supported by the transform in the POC:** `set_paragraph_style`, `keep_with_next`, `side_by_side`,
+`drop_label`, `renumber` (scheme `1)` only) and `collapse_repeated_blanks`. The other ops validate but are
+skipped, and reported in `skipped_ops`. `side_by_side` is layout, not a content edit: runs of 2 or more
+matching items become a borderless table filled row by row, so reading order is kept. The text rules of the
+three edits live in `app/edits.py`.
 
 ## 4. Hard floors and limits
 
@@ -93,18 +99,22 @@ and are **placeholders until the client confirms them**.
 ## 5. What a rulebook must never contain
 
 File paths other than `skin/...`, URLs, shell or script text, free-form strings except the
-`id` fields and `style` names present in the skin, any document text. The schema uses
-`additionalProperties: false` throughout.
+`id` fields and `style` names present in the skin, any document text. Unknown keys are rejected throughout.
+In the POC the validator checks structure, ranges, floors and declared edits; the path, URL and script-text
+checks are cut. A style the skin does not define is rejected by the transform.
 
 ## 6. Matching
 
-A rulebook matches when its `fingerprint.roles` equals the document's collapsed role sequence,
-with `+` roles allowed to repeat any number of times (at least once). Rules bind to roles, not to
-positions or counts.
+A rulebook matches when its `fingerprint.roles` **equals** the document's collapsed role sequence. Counts
+are already absorbed by the collapsing (`role+`, and `[a+/b+]+` for repeating pairs), so 24 or 30 items give
+the same sequence. A rule's `match.role` matches a block whose role equals it with any trailing `+` removed.
+Rules bind to roles, not to positions or counts.
 
 ## 7. Versioning and status
 
-- AI drafts start as `draft`, `created_by: "ai"`.
+- AI drafts start as `draft`, `created_by: "ai"`, `rulebook_id: layout_<first 8 chars of the hash>`. The
+  draft lives only in the job until the user approves the preview; then it is saved as the next free
+  version number of that id.
 - Each chat revision creates version N+1, `created_by: "ai+chat"`.
-- User approval of the **real output** (D4) sets `status: "approved"` on that version.
-- The store only returns `approved` rulebooks for automatic lookups.
+- User approval of the **real output** (D4) promotes that version through the sidecar status file.
+- The store only returns `approved` rulebooks for automatic lookups, newest version first.

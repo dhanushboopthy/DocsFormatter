@@ -1,6 +1,7 @@
 # Design: ELA Packet Formatter (POC)
 
-Status: scaffold stage. Decisions D1 to D6 come from the engineering review (see
+Status: **POC built** in 8 test-first pieces (see [POC_STORY.md](POC_STORY.md)); this document describes
+what exists, and marks what was cut. Decisions D1 to D6 come from the engineering review (see
 [REVIEW_NOTES.md](REVIEW_NOTES.md)).
 
 ## POC scope cut (quick POC) - read this first
@@ -60,7 +61,7 @@ Non-goals (POC)
 | D2 | "No content lost" = explicit **allowed-edit rules**, enforced by `validate_out` | Review |
 | D3 | Fingerprint = ordered **block roles** with tolerance for counts, no text | Review |
 | D4 | A new rulebook is **draft** until the user approves the real output; only approved rulebooks auto-apply | Review |
-| D5 | Rulebook validated by a **closed schema with hard floors**; one automatic repair retry | Review |
+| D5 | Rulebook validated by a **closed schema with hard floors**. The model proposes only layout, allowed edits and rules; we build the rest. (Automatic repair retry: cut for the POC) | Review |
 | D6 | The New docx is the **template package**; header/footer/media/styles copied verbatim; body written with `lxml` | Review |
 | A1 | Stack: Python 3.11+, FastAPI, `lxml`, `defusedxml`, `jsonschema`, `httpx`, plain HTML/JS | Assumed, unconfirmed |
 | A2 | Rulebooks stored as JSON files on disk | Assumed, unconfirmed |
@@ -83,12 +84,12 @@ Non-goals (POC)
     │                         ai_client.draft_rulebook(metadata only)
     │                                             │ JSON (untrusted)
     │                                             ▼
-    │                         rulebook_schema.validate ──fail──► 1 repair retry, then error
+    │                         rulebook_schema.validate ──fail──► clear error, upload kept, "Try again"
     │                                             ▼
     │                         preview (placeholders) ◄──── chat feedback ──┐
     │                                             │ user: "OK"             │ revise
     │                                             ▼                        │
-    │                         store rulebook as DRAFT ─────────────────────┘
+    │                         (draft kept in the job) ──approve──► saved as DRAFT ─┘
     ▼◄────────────────────────────────────────────┘
  transform (skin + rulebook + form values)
     ▼
@@ -110,18 +111,21 @@ PREVIEW_APPROVED)? → TRANSFORMED → OUTPUT_VALIDATED → DELIVERED`, plus `FA
 
 | Module | Responsibility |
 |---|---|
-| `main.py` | FastAPI routes, serves `static/`, request size limits |
-| `config.py` | Env vars, size limits, floors, paths |
-| `jobs.py` | Per-job temp directory, state machine, cleanup |
-| `docx_parts.py` | Open a package safely (zip-bomb guard, `defusedxml`), list/read parts, write a new package. Shared by `validate_in`, `fingerprint`, `transform`, `validate_out` |
+| `main.py` | FastAPI routes (thin), serves `static/`; maps pipeline errors to HTTP (400, 404, 409, 422) |
+| `config.py` | Env vars, floors, paths, switches (`CHECK_PAGES`, `AI_MOCK`) |
+| `jobs.py` | One directory per upload; state saved as `job.json` (no cleanup in the POC) |
+| `pipeline.py` | **Orchestration** of one upload: validate, fingerprint, lookup or AI draft, preview/chat/approve, convert, validate output. The only place a rulebook is promoted |
+| `docx_parts.py` | Open a package, read/write parts (`open_package`, `read_parts`, `write_package`). Shared by every other module |
 | `validate_in.py` | Input checks (section 7) |
-| `fingerprint.py` | Document to ordered block roles plus a metadata record for the LLM (section 6) |
-| `rulebook_schema.py` | Closed JSON Schema, hard floors, allowed-edit registry |
-| `rulebook_store.py` | Read/write `rulebooks/*.json`, versions, status, lookup by fingerprint |
-| `ai_client.py` | OpenRouter calls: draft and revise. Builds the metadata-only payload and asserts it is text-free |
-| `preview.py` | Rulebook plus fingerprint to a placeholder preview (HTML) |
-| `transform.py` | Apply rulebook onto the skin, produce the output `.docx` |
-| `validate_out.py` | Output checks (section 8) |
+| `fingerprint.py` | Document to ordered block roles and a hash (section 6) |
+| `edits.py` | The three content edits as pure text rules; shared by `transform` and `validate_out` so they cannot disagree |
+| `rulebook_schema.py` | Rulebook validation: closed keys, ranges, floors, allowed-edit registry |
+| `rulebook_store.py` | `rulebooks/<id>.v<N>.json` files, never edited; status via a sidecar file; lookup by fingerprint |
+| `ai_client.py` | Metadata builder, mock generator, OpenRouter calls (draft and revise). The model never builds the envelope |
+| `preview.py` | Rulebook plus metadata to a placeholder preview (HTML, no document text) |
+| `transform.py` | Header/footer values, body builder, declared edits; writes the output `.docx` from the skin |
+| `validate_out.py` | Output checks (section 8), LibreOffice conversion and page counts |
+| `scripts/make_second_example.py` | Generates the synthetic Example 2 packet in `samples/` |
 
 ### 5.2 Template package (D6)
 
@@ -150,78 +154,103 @@ We would patch XML anyway, so we work on XML directly and use one small helper (
 The document body is parsed into an ordered list of blocks. Each block gets one **role** from a
 closed set, based on style, position, formatting and shape, **never on the words**.
 
-Initial role set (derived from the Old sample, to be tuned with more samples):
+The role set was cut down to **shape-only** roles after inspecting the sample (the first draft had 19
+content-flavoured roles such as `matching_item`, which can only be told apart by reading text):
 
-`title`, `subtitle`, `intro_text`, `definition_line`, `section_heading`, `subsection_heading`,
-`word_list_item`, `directions`, `sort_table`, `practice_row`, `matching_item`, `build_item`,
-`fill_blank_item`, `proofreading_block`, `check_up_item`, `writing_prompt`, `choice_item`,
-`page_break`, `other`
+| Role | Detected from |
+|---|---|
+| `title` | a `Heading1` that is the first block |
+| `section_heading` | `Heading1`, or bold at 16 pt or more (the sample has "fake headings" with no style) |
+| `subsection_heading` | `Heading2` |
+| `directions` | bold at exactly 13 pt, not a heading |
+| `numbered_item` | starts with a number such as `12.` or `3)` (repeatable) |
+| `plain_text` | any other paragraph (repeatable) |
+| `table_<N>col` | a table with N columns (rows are ignored) |
+| `image`, `page_break` | a paragraph holding a drawing or a page break |
+| `other` | a table wider than 12 columns |
+
+Blank paragraphs produce no block. Looking at a paragraph's first characters to spot a number happens
+locally; only the role name is kept.
 
 ### 6.2 Fingerprint
 
-- Ordered role sequence, with consecutive repeats collapsed (`word_list_item x24` becomes `word_list_item+`).
-- Repeatable roles are marked `+`, so 24 vs 30 words, or 6 vs 8 items, still match.
-- An unknown or new role in the sequence is a **miss**.
-- Stored as a stable hash of the collapsed sequence plus the sequence itself.
+- Ordered role sequence. Consecutive repeatable roles collapse to `role+` (a single item is also
+  `role+`), so 24 vs 30 words, or 6 vs 8 items, give the same fingerprint (D3).
+- A repeating **pair** of repeatable entries (a question plus its answer lines, repeated) collapses to
+  one `[a+/b+]+` entry. Headings are never collapsed, so two sections stay two sections.
+- Matching is **equality** of the collapsed sequences. Any difference is a miss.
+- Stored as the sequence plus its SHA-256. The sample reduces from 174 blocks to 50 entries.
 
 ### 6.3 Metadata sent to the LLM
 
-Allowed: role sequence, repeat counts (as numbers), table row/column counts, paragraph style
-IDs (allowlisted names or a hash), numeric formatting (font size, spacing, indent), presence of
-images/headers/footers, page-break positions.
+`ai_client.build_metadata()` returns only: the role sequence and counts per role, table sizes
+(`rows`, `columns`), the font sizes found per role, the style ids that are on a fixed allow-list
+(`Normal`, `Heading1`, `Heading2`, `Title`, `Subtitle`), the allowed operations and floors, and the
+fingerprint hash. Nothing else.
 
-Not allowed: any paragraph or run text, heading text, table cell text, filenames, document
-properties, author/company fields, style *names* that are not on the allowlist.
+Never sent: paragraph, heading or cell text, filenames, document properties (title, author, company),
+style *names* off the allow-list.
 
-Placeholders for shape only, for example `[TEXT len=14]` or `[TABLE 3x3]`.
-
-`ai_client.build_payload()` asserts the final payload does not contain any word from the
-document (tested, see section 11). The chat message from the user is sent as typed, with a UI
-notice: "Describe the layout problem. Do not paste document text."
+Proven by tests: (1) a **whitelist** test, every word in the metadata is from the code's own vocabulary;
+(2) the exact outgoing HTTP request is captured and contains no document word (`tests/test_privacy.py`,
+`tests/test_ai_client.py`, `tests/test_e2e.py`, including a canary showing the check detects a leak);
+(3) the system prompt is identical for every document. The chat message is sent as typed, and the UI
+says: "Describe the layout problem. Do not paste document text."
 
 ## 7. Input validation (`validate_in`)
 
-| Check | Reject when |
-|---|---|
-| Extension and content type | Not `.docx`, or content type mismatch |
-| Size | Over `MAX_UPLOAD_MB` |
-| Zip integrity | Not a zip, truncated, CRC errors |
-| Zip bomb | Uncompressed size over `MAX_UNCOMPRESSED_MB`, too many entries, high ratio |
-| Required parts | Missing `[Content_Types].xml`, `_rels/.rels`, `word/document.xml` |
-| XML well-formed | Any part fails to parse (`defusedxml`, no entities, no external loads) |
-| Encryption | Encrypted package (`EncryptedPackage` / no readable zip) |
-| Macros | `vbaProject.bin` or macro-enabled content type |
-| External links | `TargetMode="External"` relationships are recorded and dropped, not followed |
-| Empty body | No text-bearing paragraph |
+| Check | Reject when | Built? |
+|---|---|---|
+| Extension | Not `.docx` | yes |
+| Zip integrity | Not a zip, truncated, CRC errors | yes |
+| Required parts | Missing `[Content_Types].xml`, `_rels/.rels`, `word/document.xml` | yes |
+| XML well-formed | Any part fails to parse (message names the part) | yes (plain lxml parsing) |
+| Encryption | Password-protected Office file (OLE signature) | yes |
+| Macros | `word/vbaProject.bin` present | yes (filename only) |
+| External links | `TargetMode="External"` relationships are recorded, not followed | yes |
+| Empty body | No text and no image in the body | yes |
+| Size, zip bomb, XML entities (XXE), zip-slip | | **cut for the POC**: do not expose to untrusted users |
 
-Output: a result object with `ok`, `errors[]` and `warnings[]`; the user sees plain-language messages.
+Output: an `InputReport` with `ok`, `errors[]`, `warnings[]` and `external_links[]`; the user sees
+plain-language messages.
 
 ## 8. Output validation (`validate_out`)
 
-1. Valid zip, all parts parse, every relationship target exists, content types complete.
-2. Header and footer present on every section reference; watermark media present and referenced.
-3. **Content rules (D2):** every text-bearing paragraph and table cell of the Old document is either
-   present verbatim in the output, or is covered by a named allowed-edit rule that the rulebook
-   declares (for example `drop_label` for "Directions:"). Anything else fails and lists the missing text.
-4. Tables, images and lists: counts match what the rulebook expects.
-5. LibreOffice opens and converts to PDF within `LO_TIMEOUT_S`; PDF page count is read.
-6. Page saving: `(old_pages - new_pages) / old_pages` is reported. Below `PAGE_REDUCTION_TARGET`
-   (30%) is a **warning**. The count is labelled **approximate**, because the Old file reports Word's
-   page count (14) and LibreOffice paginates differently.
-7. Form values appear in the header and footer exactly once.
+1. `check_package`: valid zip, all parts parse, every internal relationship target exists, every part
+   has a content type.
+2. `check_header_footer`: the **default** header and footer are resolved through the page setup and
+   relationships (they are the ones every page uses); Level, subject label and Week each appear exactly
+   once with the form's values; the default header still holds the watermark/logo images.
+3. `check_structure`: the output has at least as many tables and images as the Old.
+4. **Content rule (D2), `missing_old_text`:** each Old paragraph or table cell must appear in the output
+   verbatim, or as a form a *declared* edit can produce (`edits.apply_edits`, all subsets of the applied
+   edits). Each output line accounts for one Old line, so deleting one of two identical lines is caught.
+   Failures list the missing text. Reading order is not checked; added text is not flagged.
+5. LibreOffice converts both files to PDF (plain timeout `LO_TIMEOUT_S`; the process group is killed on a
+   hang); page counts are read from the PDFs. `CHECK_PAGES=0` skips this step.
+6. Page saving: `1 - new/old` is reported. Below `PAGE_REDUCTION_TARGET` (30%) is a **warning**, labelled
+   **approximate** (LibreOffice paginates differently from Word).
+
+A failing report means the output file is deleted and never offered. Measured on the samples: Example 1
+14 to 7 pages (about 50%), Example 2 5 to 3 pages (about 40%).
 
 ## 9. Rulebook lifecycle (D4, D5)
 
 ```
- (AI draft) ─► schema ok? ─► DRAFT ─► user approves real output ─► APPROVED
-                 │ no                      │ chat feedback
-                 ▼                         ▼
-          1 repair retry            new version (v+1), re-run
+ (AI draft) ─► valid? ─► kept in the job ─► user approves the preview ─► saved as DRAFT
+                 │ no            │ chat (v+1)                              │
+                 ▼               ▼                                         ▼
+          error, "Try again"  new draft, new preview       real conversion ─► user approves output ─► APPROVED
+                                                                           │ chat (new stored version, re-convert)
 ```
 
-- Only `APPROVED` rulebooks are auto-applied for future uploads.
-- A `DRAFT` is applied only to the job that created it.
-- Every revision is a new version file; old versions stay on disk for rollback.
+- Only `APPROVED` rulebooks are auto-applied for future uploads (`lookup_approved`).
+- A draft is stored only after the preview is approved, and promoted **only** by `pipeline.approve_output`.
+  An abandoned job never leaves an approved rulebook.
+- Files are `<id>.v<N>.json` and are never edited. Promotion writes a sidecar `<id>.v<N>.status.json`
+  whose status overrides the one inside the file.
+- A second job for the same layout gets the next free version number.
+- The rulebook id of an AI draft is `layout_` plus the first 8 characters of the fingerprint hash.
 - The hand-written first rulebook is committed as `approved`.
 
 See [RULEBOOK_SPEC.md](RULEBOOK_SPEC.md).
@@ -245,43 +274,53 @@ See [RULEBOOK_SPEC.md](RULEBOOK_SPEC.md).
 
 | Failure | Handling |
 |---|---|
-| OpenRouter timeout or 429 | Bounded retry with backoff; then a clear message; the upload is kept |
-| LLM returns invalid JSON or fails the schema | One repair retry with the exact validator error; then fail |
-| LibreOffice hangs | Subprocess timeout, kill process group, per-job profile dir (`-env:UserInstallation`) |
-| Concurrent uploads | Per-job directory under `JOBS_DIR`; no shared mutable state |
-| Zip bomb, XXE | Caps in `docx_parts`; `defusedxml` |
-| Rulebook asks for a font below floor | Schema rejects before preview |
-| Word splits "Level D" across runs | Replacement at paragraph level; test with split runs |
-| Job directory growth | TTL cleanup (`JOB_TTL_HOURS`) |
+| OpenRouter timeout, 429 or network error | Plain message, the upload is kept, `POST /retry` ("Try again"). No automatic retry or backoff |
+| LLM returns invalid JSON or fails the schema | A message with the validator's errors; the user can retry. No automatic repair retry |
+| LibreOffice hangs | Subprocess timeout, process group killed, per-job profile dir (`-env:UserInstallation`) |
+| A crash inside the conversion | The job becomes `FAILED` with a message; the output file is deleted |
+| Concurrent uploads | One directory per job; not load-tested |
+| Zip bomb, XXE, oversize upload | **Not handled in the POC** |
+| Rulebook asks for a font below floor | Validation rejects it before the preview (AI) or in chat (refused with the reason) |
+| Word splits "Level D" across runs | Replacement at paragraph level; tested with split runs |
+| Job and draft rulebook directories grow | **Not handled in the POC** (no cleanup) |
 
 ## 12. Test plan
 
-Framework: `pytest`. LibreOffice is the integration oracle.
+Framework: `pytest` (about 200 tests). Plain `pytest` skips two optional groups: `pytest -m libreoffice`
+(real LibreOffice conversions; the oracle for "it opens" and page counts) and `pytest -m browser`
+(headless Chromium via Playwright).
 
-| Area | Must test |
+| File | What it proves |
 |---|---|
-| `validate_in` | valid; not a zip; truncated; bad XML; encrypted; macro; zip bomb; oversize |
-| `fingerprint` | same roles with different counts hit; a new role is a miss; heading text change leaves hash unchanged |
-| `rulebook_schema` | rejects unknown op; font below floor; any path, URL or code-like string |
-| `transform` | header/footer values replaced (including split runs); every Old paragraph accounted for; tables, images, rels intact |
-| `validate_out` | detects dropped content; accepts allowed edits |
-| **Privacy (critical)** | capture the exact HTTP payload to OpenRouter; assert it contains none of the document's words |
-| **Fidelity (critical)** | Old sample to output passes `validate_out` using the committed rulebook |
-| E2E | upload to output opens in LibreOffice; page count reported |
-| LLM eval | draft prompt returns schema-valid JSON on 3 sample structures |
+| `test_validate_in.py` | valid file passes; not a zip, truncated, missing part, bad XML, encrypted, macro, empty body rejected |
+| `test_fingerprint.py` | roles; same hash for different counts and heading text; different structure differs; no text inside |
+| `test_rulebook_schema.py`, `test_rulebook_store.py` | unknown op, floors, ranges, undeclared edits; versioning, sidecar status, drafts never returned by lookup |
+| `test_transform_header_footer.py`, `test_transform_body.py` | values replaced across split runs; restyle, strip, spacers, tables, the three edits; **every Old text survives** |
+| `test_validate_out.py` | package, header/footer/watermark, tables, content rule incl. deleted line, LibreOffice pages |
+| `test_privacy.py`, `test_ai_client.py` | **metadata whitelist; captured request has no document words**; mock, real calls (HTTP mocked), errors |
+| `test_preview.py`, `test_flow.py` | placeholder preview; the draft, chat, approve, promote lifecycle and its guarantees |
+| `test_jobs.py`, `test_api.py` | job state; API status codes; a failing output is never offered |
+| `test_second_example.py` | the synthetic Example 2 is an unknown layout and converts with a real page saving |
+| `test_e2e.py` | both examples end to end; Example 2's real requests carry structure only (with a leak canary); Example 1 uses no AI |
+| `test_ui.py` | the page in a real browser: known layout, preview, chat, approvals, errors, progress |
 
-Avoid snapshot tests of full `document.xml`; they break on harmless changes.
+Not tested: the real OpenRouter model (needs `OPENROUTER_API_KEY`), Word itself, browsers other than
+Chromium. Avoid snapshot tests of full `document.xml`; they break on harmless changes.
 
 ## 13. Build plan
 
-1. `docx_parts` and `validate_in` (+ tests).
-2. `fingerprint` (+ tests on the Old sample).
-3. `rulebook_schema` and the hand-written `rulebooks/ela_prefix_spelling.v1.json`.
-4. `transform` against the template package; header/footer/watermark first, then body.
-5. `validate_out` (+ fidelity test).
-6. `rulebook_store`, `jobs`, API routes for the known-template path. **Milestone: Old sample converts end to end.**
-7. `ai_client` (with a mock mode), `preview`, chat loop, draft/approve flow.
-8. UI polish, TTL cleanup, docs.
+Done, test-first, one commit per piece (hashes and status in [POC_STORY.md](POC_STORY.md)):
+
+1. `docx_parts` and `validate_in`.
+2. `fingerprint`.
+3. `rulebook_schema` and `rulebook_store`, with the hand-written `ela_prefix_spelling.v1.json`.
+4. `transform`: header/footer values (4a), then body, edits and output file (4b).
+5. `validate_out`.
+6. `jobs`, `pipeline` and the API for the known layout. **Milestone: the client sample converts end to end.**
+7. `ai_client` with a mock mode and privacy tests (7a); `preview` and the approval flow (7b).
+8. The synthetic second example (8a), the browser page (8b), end-to-end tests, demo and docs (8c).
+
+Still open: the client's allowed-edit list, a real-model run (needs the key), more real sample pairs.
 
 ## 14. Risks
 
@@ -295,6 +334,8 @@ Avoid snapshot tests of full `document.xml`; they break on harmless changes.
 
 ## 15. Configuration
 
-See `.env.example`. Key values: `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `MAX_UPLOAD_MB`,
-`MAX_UNCOMPRESSED_MB`, `LO_TIMEOUT_S`, `PAGE_REDUCTION_TARGET`, `FONT_MIN_PT`, `MARGIN_MIN_IN`,
-`JOBS_DIR`, `RULEBOOKS_DIR`, `JOB_TTL_HOURS`, `AI_MOCK`.
+See `env.example`. Key values: `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `OPENROUTER_BASE_URL`,
+`AI_MOCK` (1 = no network, deterministic rules), `AI_TIMEOUT_S`, `CHECK_PAGES` (1 = run LibreOffice),
+`LO_TIMEOUT_S`, `PAGE_REDUCTION_TARGET`, `FONT_MIN_PT`, `MARGIN_MIN_IN`, `WEEK_MIN`, `WEEK_MAX`,
+`JOBS_DIR`, `RULEBOOKS_DIR`, `SKIN_PATH`. The `MAX_*` size limits in `env.example` are placeholders:
+nothing enforces them in the POC.

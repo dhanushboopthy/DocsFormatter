@@ -50,6 +50,17 @@ paragraph spacing at most 24 pt, line spacing 1.0 to 2.0. Goals: clear headings,
 Any op in {list(ALLOWED_EDIT_OPS)} must also appear in allowed_edits."""
 
 
+# Fixed wording around the data in the user message (constants, so tests can tell them from a leak).
+DRAFT_INTRO = "Draft a rulebook for this document layout."
+REVISE_INTRO = "Revise the rulebook for this document layout."
+REVISE_LABELS = (
+    "Current rulebook proposal:",
+    "Layout metadata:",
+    "The user's feedback, in their own words:",
+    "Return the full revised proposal.",
+)
+
+
 class AiError(Exception):
     """Timeout, rate limit, or unusable response. Message is safe to show."""
 
@@ -210,7 +221,7 @@ def draft_rulebook(metadata: dict) -> dict:
     if settings.ai_mock:
         proposal = _mock_proposal(metadata)
     else:
-        user = "Draft a rulebook for this document layout.\n" + json.dumps(metadata)
+        user = DRAFT_INTRO + "\n" + json.dumps(metadata)
         proposal = _parse_json(_call_model(user))
     return _envelope(metadata, proposal, rulebook_id=_layout_id(metadata), version=1, created_by="ai")
 
@@ -222,12 +233,13 @@ def revise_rulebook(metadata: dict, current: dict, user_message: str) -> dict:
         proposal = _mock_revise(current, user_message)
     else:
         current_proposal = {k: current[k] for k in ("layout", "allowed_edits", "rules")}
+        proposal_label, metadata_label, feedback_label, closing = REVISE_LABELS
         user = (
-            "Revise the rulebook for this document layout.\n"
-            f"Current rulebook proposal:\n{json.dumps(current_proposal)}\n"
-            f"Layout metadata:\n{json.dumps(metadata)}\n"
-            f"The user's feedback, in their own words:\n{user_message}\n"
-            "Return the full revised proposal."
+            f"{REVISE_INTRO}\n"
+            f"{proposal_label}\n{json.dumps(current_proposal)}\n"
+            f"{metadata_label}\n{json.dumps(metadata)}\n"
+            f"{feedback_label}\n{user_message}\n"
+            f"{closing}"
         )
         proposal = _parse_json(_call_model(user))
     return _envelope(metadata, proposal, rulebook_id=current["rulebook_id"],

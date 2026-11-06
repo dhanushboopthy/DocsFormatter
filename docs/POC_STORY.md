@@ -68,8 +68,8 @@ Work is split into 8 pieces. For each piece: write failing tests, make them pass
 | 7a | T9 + T10 metadata builder, privacy tests, AI client (mock and OpenRouter) | Done (`5eef5c5`) |
 | 7b | T11 + T12 placeholder preview, draft/preview/approve/chat flow | Done (`2585d97`) |
 | 8a | T0 synthetic second example (generator script + `samples/second_example_suffixes.docx`) | Done (`4936d1a`) |
-| 8b | T13 browser page + Playwright tests | Done, awaiting commit |
-| 8c | T14 end-to-end tests, demo script, T15 docs update | |
+| 8b | T13 browser page + Playwright tests | Done (`24e40ca`) |
+| 8c | T14 end-to-end tests, demo script, T15 docs update | Done, awaiting commit |
 
 Decision: the second example (T0) is a **synthetic** packet we create. The client's allowed-edit list (B2)
 is **guessed from the sample analysis** and marked as an assumption in the rulebook.
