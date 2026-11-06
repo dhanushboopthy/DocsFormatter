@@ -1,33 +1,7 @@
 """Fingerprint: ordered block roles from structure only, never text."""
 
 from app.fingerprint import ROLES, build_fingerprint, extract_blocks, matches
-
-W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-
-
-# ---- tiny builders for synthetic documents -------------------------------------------------
-
-def p(text="", style=None, bold=False, sz=None, page_break=False, drawing=False):
-    ppr = f'<w:pPr><w:pStyle w:val="{style}"/></w:pPr>' if style else ""
-    rpr = ""
-    if bold or sz:
-        rpr = "<w:rPr>" + ("<w:b/>" if bold else "") + (f'<w:sz w:val="{sz * 2}"/>' if sz else "") + "</w:rPr>"
-    inner = f"<w:t>{text}</w:t>" if text else ""
-    if page_break:
-        inner += '<w:br w:type="page"/>'
-    if drawing:
-        inner += "<w:drawing/>"
-    return f"<w:p>{ppr}<w:r>{rpr}{inner}</w:r></w:p>"
-
-
-def tbl(rows, cols):
-    cell = "<w:tc><w:p><w:r><w:t>zebra</w:t></w:r></w:p></w:tc>"
-    row = "<w:tr>" + cell * cols + "</w:tr>"
-    return "<w:tbl>" + row * rows + "</w:tbl>"
-
-
-def doc(*blocks):
-    return f'<?xml version="1.0"?><w:document xmlns:w="{W}"><w:body>{"".join(blocks)}</w:body></w:document>'
+from builders import doc, p, tbl
 
 
 def roles_of(make_docx, *blocks):

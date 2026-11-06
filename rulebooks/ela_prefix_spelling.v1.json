@@ -42,7 +42,7 @@
   "allowed_edits": ["drop_label", "renumber", "collapse_repeated_blanks"],
   "rules": [
     {"id": "r_title", "match": {"role": "title"}, "op": "set_paragraph_style", "args": {"style": "from_skin:Title"}},
-    {"id": "r_heading", "match": {"role": "section_heading"}, "op": "set_paragraph_style", "args": {"style": "from_skin:Heading1"}},
+    {"id": "r_heading", "match": {"role": "section_heading"}, "op": "set_paragraph_style", "args": {"style": "from_skin:Heading1"}, "continue": true},
     {"id": "r_heading_keep", "match": {"role": "section_heading"}, "op": "keep_with_next", "args": {}, "continue": true},
     {"id": "r_practice_cols", "match": {"role": "numbered_item+"}, "op": "side_by_side", "args": {"columns": 2}, "continue": true},
     {"id": "r_subheading", "match": {"role": "subsection_heading"}, "op": "set_paragraph_style", "args": {"style": "from_skin:Heading2"}},
