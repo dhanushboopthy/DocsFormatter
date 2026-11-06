@@ -68,6 +68,23 @@ def committed_rulebook() -> dict:
     return copy.deepcopy(json.loads(path.read_text()))
 
 
+SKIN = ROOT / "skin" / "template.docx"
+
+
+@pytest.fixture(scope="session")
+def skin_path() -> Path:
+    if not SKIN.exists():
+        pytest.skip("skin/template.docx not present")
+    return SKIN
+
+
+@pytest.fixture
+def skin_parts(skin_path) -> dict[str, bytes]:
+    from app.docx_parts import read_parts
+
+    return read_parts(skin_path)
+
+
 @pytest.fixture(scope="session")
 def old_sample() -> Path:
     if not OLD_SAMPLE.exists():
