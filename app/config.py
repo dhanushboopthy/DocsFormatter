@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     openrouter_model: str = ""
     ai_mock: bool = True
+    ai_timeout_s: float = 60.0
 
     max_upload_mb: int = 25
     max_uncompressed_mb: int = 200
