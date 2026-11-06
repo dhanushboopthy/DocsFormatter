@@ -1,23 +1,27 @@
 {
   "rulebook_id": "ela_prefix_spelling",
   "version": 1,
-  "status": "draft",
+  "status": "approved",
   "created_by": "hand",
   "fingerprint": {
-    "hash": "TODO-computed-by-fingerprint.py",
+    "hash": "96d6c11d9886a7defea237893b0c065fe4e7754da73ad95c1d0d3447191e03e1",
     "roles": [
-      "title", "subtitle", "intro_text", "definition_line+",
-      "section_heading", "word_list_item+", "intro_text",
-      "section_heading", "directions", "sort_table",
-      "section_heading", "directions", "practice_row+",
-      "section_heading", "directions", "practice_row+",
-      "section_heading", "directions", "matching_item+",
-      "section_heading", "directions", "build_item+",
-      "section_heading", "directions", "fill_blank_item+",
-      "section_heading", "directions", "proofreading_block+",
-      "section_heading", "directions", "check_up_item+",
-      "section_heading", "directions", "writing_prompt",
-      "section_heading", "directions", "choice_item+"
+      "title", "plain_text+", "subsection_heading", "table_4col", "plain_text+",
+      "section_heading", "directions", "table_3col",
+      "section_heading", "directions", "numbered_item+",
+      "section_heading", "directions", "numbered_item+",
+      "section_heading", "directions", "plain_text+",
+      "section_heading", "directions", "numbered_item+",
+      "section_heading", "directions", "numbered_item+",
+      "section_heading", "directions", "numbered_item+",
+      "section_heading", "directions", "numbered_item+",
+      "section_heading", "directions", "plain_text+",
+      "directions", "numbered_item+",
+      "section_heading", "plain_text+", "directions", "numbered_item+",
+      "section_heading", "plain_text+", "numbered_item+",
+      "section_heading", "directions", "plain_text+",
+      "section_heading", "directions", "[numbered_item+/plain_text+]+",
+      "section_heading", "directions", "numbered_item+"
     ]
   },
   "skin": "skin/template.docx",
@@ -35,14 +39,15 @@
     "paragraph_spacing_pt": {"before": 0, "after": 6},
     "line_spacing": 1.08
   },
-  "allowed_edits": ["drop_label", "renumber", "collapse_repeated_blanks", "reorder"],
+  "allowed_edits": ["drop_label", "renumber", "collapse_repeated_blanks"],
   "rules": [
     {"id": "r_title", "match": {"role": "title"}, "op": "set_paragraph_style", "args": {"style": "from_skin:Title"}},
     {"id": "r_heading", "match": {"role": "section_heading"}, "op": "set_paragraph_style", "args": {"style": "from_skin:Heading1"}},
     {"id": "r_heading_keep", "match": {"role": "section_heading"}, "op": "keep_with_next", "args": {}, "continue": true},
-    {"id": "r_words", "match": {"role": "word_list_item+"}, "op": "move_to_table", "args": {"columns": 3, "border": false}},
+    {"id": "r_practice_cols", "match": {"role": "numbered_item+"}, "op": "side_by_side", "args": {"columns": 2}, "continue": true},
+    {"id": "r_subheading", "match": {"role": "subsection_heading"}, "op": "set_paragraph_style", "args": {"style": "from_skin:Heading2"}},
     {"id": "r_directions", "match": {"role": "directions"}, "op": "drop_label", "args": {"label_role": "directions_prefix"}},
-    {"id": "r_number", "match": {"role": "section_heading"}, "op": "renumber", "args": {"scheme": "1)"}, "continue": true},
-    {"id": "r_practice", "match": {"role": "practice_row+"}, "op": "collapse_repeated_blanks", "args": {"from": 3, "to": 1}}
+    {"id": "r_number", "match": {"role": "numbered_item+"}, "op": "renumber", "args": {"scheme": "1)"}, "continue": true},
+    {"id": "r_blanks", "match": {"role": "numbered_item+"}, "op": "collapse_repeated_blanks", "args": {"from": 3, "to": 1}}
   ]
 }

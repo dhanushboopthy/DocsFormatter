@@ -58,9 +58,9 @@ Work is split into 8 pieces. For each piece: write failing tests, make them pass
 
 | Piece | Covers | Status |
 |---|---|---|
-| 1 | T1 open and validate input | Done (`dfe4e6b`) |
-| 2 | T2 fingerprint | Next |
-| 3 | T3 rulebook schema (light) + T4 store | |
+| 1 | T1 open and validate input | Done (`561ed72`) |
+| 2 | T2 fingerprint | Done (`6b07a1b`) |
+| 3 | T3 rulebook schema (light) + T4 store | Done, awaiting commit |
 | 4 | T5 + T6 transform for Example 1 | |
 | 5 | T7 output validation | |
 | 6 | T8 jobs and API for the known path | |

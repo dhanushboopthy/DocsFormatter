@@ -58,6 +58,16 @@ def make_docx(tmp_path):
     return _make
 
 
+@pytest.fixture
+def committed_rulebook() -> dict:
+    """A fresh deep copy of the hand-written Example 1 rulebook, safe to mutate in a test."""
+    import copy
+    import json
+
+    path = ROOT / "rulebooks" / "ela_prefix_spelling.v1.json"
+    return copy.deepcopy(json.loads(path.read_text()))
+
+
 @pytest.fixture(scope="session")
 def old_sample() -> Path:
     if not OLD_SAMPLE.exists():

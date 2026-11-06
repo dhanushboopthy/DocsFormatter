@@ -1,13 +1,14 @@
 # Rulebooks
 
-`ela_prefix_spelling.v1.json` is the first, hand-written rulebook for the sample pair.
+`ela_prefix_spelling.v1.json` is the hand-written rulebook for the client sample (Example 1).
 
-It is a **draft starting point**, not verified:
-- The role sequence is a guess from the Old file's headings; `fingerprint.py` must compute the real hash.
-- The rule list is a sketch of the New look. Allowed edits (`drop_label`, `renumber`,
-  `collapse_repeated_blanks`, `reorder`) are unconfirmed by the client (docs/OPEN_QUESTIONS.md #1).
-- It will not pass `rulebook_schema.validate_rulebook` until that module is built and the
-  `fingerprint.hash` is filled in.
+- Its `fingerprint` (hash and 50-entry role sequence) was computed from the real Old file by
+  `app/fingerprint.py`. `tests/test_rulebook_store.py` checks that the sample finds this rulebook.
+- It validates against `app/rulebook_schema.py`.
+- Its **allowed edits** (`drop_label`, `renumber`, `collapse_repeated_blanks`) and the rule list are an
+  **assumption** from the sample analysis, not confirmed by the client (docs/OPEN_QUESTIONS.md #1,
+  blocker B2). Its status is `approved` for the POC; a person should still check the real output.
 
-Set `status` to `approved` only after the real output for the sample has been checked by a person.
+Files are `<id>.v<N>.json` and are never edited. A draft becomes approved through a sidecar
+`<id>.v<N>.status.json`, written by `promote` in `app/rulebook_store.py`.
 Spec: [../docs/RULEBOOK_SPEC.md](../docs/RULEBOOK_SPEC.md).

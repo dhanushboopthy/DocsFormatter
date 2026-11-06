@@ -56,7 +56,7 @@ Files: `docx_parts.py`, `validate_in.py`
 - [ ] All cases covered by tests in `tests/test_validate_in.py`.
 - Dropped for the POC: zip-bomb and size caps, XXE protection, zip-slip guard.
 
-**Status:** Done (commit `dfe4e6b`)
+**Status:** Done (commit `561ed72`)
 
 ## ELA-1-T2 (Sub-task): Fingerprint
 
