@@ -40,7 +40,9 @@ copy at `skin/template.docx` before running the sample tests; tests skip when th
 app/
   main.py            FastAPI app and routes
   config.py          Settings (env vars, limits, floors)
-  jobs.py            Per-job working directory and state machine
+  jobs.py            Per-job working directory and state (job.json)
+  pipeline.py        Runs one upload: validate, fingerprint, rulebook, transform, validate output
+  edits.py           The three content edits as text rules (shared by transform and validate_out)
   docx_parts.py      Open a .docx package safely, expose parts (shared by validators)
   validate_in.py     Input validation (zip, XML, encryption, macros, size)
   fingerprint.py     Structure fingerprint: ordered block roles, no text

@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     max_uncompressed_mb: int = 200
     max_zip_entries: int = 500
     lo_timeout_s: int = 60
-    job_ttl_hours: int = 24
+    check_pages: bool = True  # run LibreOffice for the "opens" check and page counts
 
     font_min_pt: float = 11.0
     margin_min_in: float = 0.5
@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     rulebooks_dir: Path = Path("./rulebooks")
     skin_path: Path = Path("./skin/template.docx")
 
+    week_min: int = 1
+    week_max: int = 52
     levels: tuple[str, ...] = ("K", "A", "B", "C", "D")
     subjects: tuple[str, ...] = ("ELA",)  # ELA only for the POC (decision U4)
 
