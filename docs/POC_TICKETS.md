@@ -3,6 +3,8 @@
 One block per ticket. Copy a block into Jira, or tell Claude the project key to create them.
 Source of truth for detail: [POC_STORY.md](POC_STORY.md). Blockers: [POC_BLOCKERS.md](POC_BLOCKERS.md).
 
+Quick POC: hardening and reliability extras are cut (see the scope cut in [DESIGN.md](DESIGN.md)). Work is test-first in 8 pieces, one commit each (see POC_STORY.md).
+
 Suggested labels: `poc`, `ela`, `docx`. Types: Story (ELA-1), Sub-task (T0 to T15).
 
 ---
@@ -49,10 +51,12 @@ Files: `docx_parts.py`, `validate_in.py`
 
 **Acceptance criteria**
 - [ ] Both examples validate as OK.
-- [ ] Rejected with a specific plain-language message and nothing stored: non-zip, truncated zip, malformed XML, encrypted, macro-enabled, over `MAX_UPLOAD_MB`, zip exceeding uncompressed-size or entry caps.
-- [ ] XML with an external entity is parsed without reading local files or the network.
+- [ ] Rejected with a plain-language message: wrong extension, non-zip, truncated zip, missing required part, malformed XML, encrypted, macro-enabled, empty body.
 - [ ] External relationships are recorded, not followed.
 - [ ] All cases covered by tests in `tests/test_validate_in.py`.
+- Dropped for the POC: zip-bomb and size caps, XXE protection, zip-slip guard.
+
+**Status:** Done (commit `dfe4e6b`)
 
 ## ELA-1-T2 (Sub-task): Fingerprint
 
@@ -65,15 +69,15 @@ Files: `fingerprint.py`
 - [ ] Changing only heading text does not change the hash.
 - [ ] The fingerprint object contains no text.
 
-## ELA-1-T3 (Sub-task): Rulebook schema and hard floors
+## ELA-1-T3 (Sub-task): Rulebook schema (light)
 
 Files: `rulebook_schema.py`
 
 **Acceptance criteria**
 - [ ] The hand-written Example 1 rulebook validates.
-- [ ] Rejected with a precise message: unknown op, font below `FONT_MIN_PT`, margin below `MARGIN_MIN_IN`, out-of-range value, non-`skin/` path, URL, script-like text.
+- [ ] Rejected with a clear message: unknown op, font below `FONT_MIN_PT`, margin below `MARGIN_MIN_IN`, out-of-range value.
 - [ ] An allowed-edit op not listed in `allowed_edits` is rejected.
-- [ ] Error messages are structured enough to feed back to the LLM for the repair retry.
+- Dropped for the POC: path, URL and script-like text checks.
 
 **Blocked by:** B5 (final floor values; defaults usable meanwhile)
 
@@ -118,7 +122,7 @@ Files: `validate_out.py`
 **Acceptance criteria**
 - [ ] Valid zip, parseable XML, complete content types, all relationship targets present.
 - [ ] Example 1 output: zero unexplained missing text; deleting one paragraph in a test makes the report fail and name that text.
-- [ ] LibreOffice converts to PDF within `LO_TIMEOUT_S`; a hanging conversion is killed and reported as failure.
+- [ ] LibreOffice converts to PDF (plain subprocess timeout; no process-group kill or per-job profile).
 - [ ] Old and new page counts and percentage saved are reported (labelled approximate); below 30% is a warning.
 - [ ] A failing report prevents the download link from being offered.
 
@@ -131,8 +135,8 @@ Files: `jobs.py`, `main.py`
 **Acceptance criteria**
 - [ ] `POST /api/jobs` with Example 1 and valid form values returns a finished job; `output.docx` and `output.pdf` download.
 - [ ] Invalid form values (level not in K/A/B/C/D, week out of range) are rejected before processing.
-- [ ] Each job has its own directory; simultaneous uploads do not interfere.
-- [ ] Expired job directories are removed after `JOB_TTL_HOURS`.
+- [ ] Each job has its own directory.
+- Dropped for the POC: TTL cleanup, concurrency handling.
 - [ ] Milestone: Example 1 converts end to end with no AI call.
 
 ## ELA-1-T9 (Sub-task): Metadata builder and privacy guard
@@ -152,8 +156,8 @@ Files: `ai_client.py` (part 2)
 
 **Acceptance criteria**
 - [ ] With `AI_MOCK=1`, drafting returns a canned, schema-valid rulebook with no network call.
-- [ ] With a real key, Example 2 returns a schema-valid rulebook; invalid JSON or a schema failure triggers exactly one repair retry with the validator's errors, then a clear error.
-- [ ] 429 or timeout is retried with bounded backoff; the uploaded file is kept for retry.
+- [ ] With a real key, Example 2 returns a schema-valid rulebook; invalid JSON or a schema failure shows a clear error and the user can retry.
+- Dropped for the POC: automatic repair retry, backoff on 429/timeouts.
 - [ ] A chat message ("use 4 columns for the word list") produces version N+1 reflecting it and still passing the schema; a request below the font floor is refused.
 
 **Blocked by:** B1, B3 (real run only)

@@ -5,8 +5,8 @@ Update the Status column as items close.
 
 | # | Item | Owner | Blocks | Status |
 |---|---|---|---|---|
-| B1 | **Second example (unknown layout).** A `.docx` that is an ELA word-study packet but structurally different from the client sample (different heading order, a table where the sample has a list, an extra section, or a different number of activities). No real student data. Its fingerprint must not match the sample's. If none exists, we draft one. | You / Client | T0, T2, T9 to T14 (all of Example 2) | Open |
-| B2 | **Client's allowed-edit list.** Which Old→New differences are rules (drop `Directions:` labels, add `Name/Date`, renumber `1)` `a)` `i)`, collapse "write each word three times" to one line, reorder items, reword instructions, add `mid- + term`) and which were one-off manual edits. See OPEN_QUESTIONS #1. | Client | T5, T6, T7 (the known-layout path and the content check) | Open |
+| B1 | **Second example (unknown layout).** Decision: we create a **synthetic** ELA word-study packet with a different structure (piece 8). Swap in a real client packet later if one arrives. | Us | T0, T9 to T14 | Settled (synthetic) |
+| B2 | **Client's allowed-edit list.** Which Old→New differences are rules (drop `Directions:` labels, add `Name/Date`, renumber `1)` `a)` `i)`, collapse "write each word three times" to one line, reorder items, reword instructions, add `mid- + term`) and which were one-off manual edits. See OPEN_QUESTIONS #1. Decision: **guess from the sample analysis** and mark as an assumption; confirm with the client later. | Client | T5, T6, T7 | Assumed |
 | B3 | **OpenRouter key and model name** in `.env` (`OPENROUTER_API_KEY`, `OPENROUTER_MODEL`). Everything except the real-model run works with `AI_MOCK=1`. | You | T10 real run, demo step 5 | Open |
 | B4 | **Jira tickets not created.** Needs the Jira project key (and issue types to use) before I create the story and subtasks through the Atlassian connection. Alternatively, import `docs/POC_TICKETS.md` by hand. | You | Tracking only | Open |
 | B5 | **Floors confirmed.** Minimum body font (default 11 pt) and minimum margin (default 0.5 in) are placeholders. | Client | T3 final values | Open |
@@ -32,3 +32,6 @@ Update the Status column as items close.
 - One real sample pair; block-role heuristics tuned on two examples only.
 - LibreOffice page counts are approximate compared with Word.
 - Stack, JSON-file storage and the floors are assumptions until confirmed.
+- Quick POC: no zip-bomb, XXE, zip-slip or upload-size protection; no AI retry/backoff; no LibreOffice
+  process-group kill; no TTL cleanup or concurrency handling. Do not expose this to untrusted users.
+- The allowed-edit list is a guess (B2) and the second example is synthetic (B1).

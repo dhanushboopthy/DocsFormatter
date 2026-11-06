@@ -30,8 +30,8 @@ was unavailable). These notes are the durable copy.
 ## Not decided (recommended)
 
 - Shared `docx_parts` helper: **included in the scaffold**.
-- LibreOffice timeout and per-job profile: **included in the scaffold**.
-- Zip-bomb, upload-size and XML-entity limits: **included in the scaffold**.
+- LibreOffice timeout and per-job profile: **dropped for the quick POC** (plain subprocess timeout only).
+- Zip-bomb, upload-size and XML-entity limits: **dropped for the quick POC** (see the scope cut in DESIGN.md).
 
 ## Not done
 

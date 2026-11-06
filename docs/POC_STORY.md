@@ -51,6 +51,25 @@ more than the two examples, production deployment.
 
 ---
 
+## Working method (quick POC, test-first)
+
+This is a quick POC: no hardening or reliability extras (see the scope cut in [DESIGN.md](DESIGN.md)).
+Work is split into 8 pieces. For each piece: write failing tests, make them pass, commit, then start the next.
+
+| Piece | Covers | Status |
+|---|---|---|
+| 1 | T1 open and validate input | Done (`dfe4e6b`) |
+| 2 | T2 fingerprint | Next |
+| 3 | T3 rulebook schema (light) + T4 store | |
+| 4 | T5 + T6 transform for Example 1 | |
+| 5 | T7 output validation | |
+| 6 | T8 jobs and API for the known path | |
+| 7 | T9 to T12 metadata/privacy test, AI draft (mock first), preview, approval flow | |
+| 8 | T0 synthetic second example, T13 UI, T14 end-to-end and demo, T15 docs | |
+
+Decision: the second example (T0) is a **synthetic** packet we create. The client's allowed-edit list (B2)
+is **guessed from the sample analysis** and marked as an assumption in the rulebook.
+
 ## Subtasks
 
 Order follows the build plan in DESIGN.md section 13. Each subtask is done only when its acceptance criteria pass.
@@ -71,12 +90,11 @@ Create or obtain a second packet that is clearly **not** in the first rulebook's
 
 **Acceptance criteria**
 - Both example files validate as OK.
-- Each of these is rejected with a specific plain-language message and nothing is stored: a non-zip file,
-  a truncated zip, a zip with malformed XML, an encrypted file, a macro-enabled file, a file over
-  `MAX_UPLOAD_MB`, and a zip whose uncompressed size or entry count exceeds the caps.
-- XML with an external entity is parsed without reading local files or the network.
+- Each of these is rejected with a plain-language message: wrong extension, a non-zip file, a truncated zip,
+  a missing required part, malformed XML, an encrypted file, a macro-enabled file, an empty body.
 - External relationships are recorded and not followed.
 - Tests for every case above pass (`tests/test_validate_in.py`).
+- Dropped for the POC: zip-bomb and size caps, XXE protection, zip-slip guard.
 
 ### T2: Fingerprint (`fingerprint.py`)
 
@@ -88,16 +106,15 @@ Create or obtain a second packet that is clearly **not** in the first rulebook's
 - Changing only heading text does not change the hash.
 - The fingerprint object contains no text.
 
-### T3: Rulebook schema and hard floors (`rulebook_schema.py`)
+### T3: Rulebook schema, light (`rulebook_schema.py`)
 
 **Acceptance criteria**
 - The hand-written rulebook for Example 1 validates.
-- Rejected with a precise message: unknown operation, body font below `FONT_MIN_PT`, a margin below
-  `MARGIN_MIN_IN`, any value outside its numeric range, a path other than under `skin/`, a URL, or
-  script-like text.
+- Rejected with a clear message: unknown operation, body font below `FONT_MIN_PT`, a margin below
+  `MARGIN_MIN_IN`, a value outside its numeric range.
 - An allowed-edit operation (`renumber`, `drop_label`, `collapse_repeated_blanks`, `reorder`) not listed in
   `allowed_edits` is rejected.
-- Error messages are structured enough to feed back to the LLM for the repair retry.
+- Dropped for the POC: path, URL and script-like text checks.
 
 ### T4: Rulebook store and lifecycle (`rulebook_store.py`)
 
@@ -132,8 +149,7 @@ Create or obtain a second packet that is clearly **not** in the first rulebook's
 - Valid zip, parseable XML, complete content types, all relationship targets present.
 - Content rule (D2): for the Example 1 output, the report lists zero unexplained missing text; if one
   paragraph is deleted from the output in a test, the report fails and names that text.
-- LibreOffice converts the output to PDF within `LO_TIMEOUT_S`; a hanging conversion is killed and
-  reported as a failure.
+- LibreOffice converts the output to PDF (plain subprocess timeout; no process-group kill or per-job profile).
 - Old and new page counts and the percentage saved are reported, labelled approximate; below 30% is a
   warning, not a failure.
 - A failing report prevents the download link from being offered.
@@ -144,8 +160,8 @@ Create or obtain a second packet that is clearly **not** in the first rulebook's
 - `POST /api/jobs` with Example 1 and valid form values returns a finished job; `output.docx` and
   `output.pdf` download successfully.
 - Invalid form values (level not in K/A/B/C/D, week out of range) are rejected before any processing.
-- Each job runs in its own directory; two uploads at the same time do not interfere.
-- Expired job directories are removed after `JOB_TTL_HOURS`.
+- Each job runs in its own directory.
+- Dropped for the POC: TTL cleanup of old jobs, concurrency handling.
 - Milestone: Example 1 converts end to end, with no AI call.
 
 ### T9: Metadata builder and privacy guard (`ai_client.py`, part 1)
@@ -163,8 +179,8 @@ Create or obtain a second packet that is clearly **not** in the first rulebook's
 **Acceptance criteria**
 - With `AI_MOCK=1`, drafting returns a canned, schema-valid rulebook with no network call.
 - With a real key, Example 2 returns a rulebook that passes the schema; invalid JSON or a schema
-  failure triggers exactly one repair retry with the validator's errors, then a clear error.
-- A 429 or timeout is retried with bounded backoff; the uploaded file is kept so the user can retry.
+  failure shows a clear error and the user can retry.
+- Dropped for the POC: automatic repair retry, backoff on 429/timeouts.
 - A chat message such as "use 4 columns for the word list" produces version N+1 that reflects the
   change and still passes the schema; a request to go below the font floor is refused by the schema.
 

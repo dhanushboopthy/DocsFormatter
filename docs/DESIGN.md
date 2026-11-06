@@ -3,6 +3,24 @@
 Status: scaffold stage. Decisions D1 to D6 come from the engineering review (see
 [REVIEW_NOTES.md](REVIEW_NOTES.md)).
 
+## POC scope cut (quick POC) - read this first
+
+This is a quick proof of concept, not a production service. Where the rest of this document describes
+hardening or reliability work, the table below overrides it. The point is to prove the flow
+(validate, fingerprint, rulebook, transform, validate, AI draft with preview and chat, approve, save),
+not to harden it.
+
+| Kept (core to the POC) | Dropped for the POC (listed as known limitations) |
+|---|---|
+| Input validation: valid zip, required parts, XML parses, not encrypted or macro, non-empty | Zip-bomb caps, upload-size limits, XXE / `defusedxml`, zip-slip guard |
+| Fingerprint, rulebook, draft/approved lifecycle, preview, chat revise | Closed-schema strictness beyond an op list and basic ranges; the font/margin floors become simple checks |
+| Metadata-only AI payload and the test that no document word is sent (client's core rule) | Bounded backoff for 429/timeouts; automatic repair retry (one plain retry at most) |
+| Output validation: opens, no content lost, page count | LibreOffice process-group kill and per-job profile; a plain subprocess timeout is enough |
+| One working directory per job | TTL cleanup of old jobs, concurrency handling |
+| `AI_MOCK=1` for development | Persistence beyond JSON files, auth, deployment |
+
+Build order is in [POC_STORY.md](POC_STORY.md) (8 pieces, test-first, one commit each).
+
 ## 1. Problem
 
 The client produces homework packets for levels K, A, B, C and D, about 30 packets per level
