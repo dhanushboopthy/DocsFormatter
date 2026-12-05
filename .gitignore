@@ -5,6 +5,9 @@ __pycache__/
 .env
 # Client data: never commit
 *.docx
+# ...except the synthetic example we generate ourselves (no client data in it)
+!samples/*.docx
+.browsers/
 .claude/
 .idea
 .vscode

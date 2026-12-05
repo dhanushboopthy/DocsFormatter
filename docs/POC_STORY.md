@@ -58,14 +58,18 @@ Work is split into 8 pieces. For each piece: write failing tests, make them pass
 
 | Piece | Covers | Status |
 |---|---|---|
-| 1 | T1 open and validate input | Done (`dfe4e6b`) |
-| 2 | T2 fingerprint | Next |
-| 3 | T3 rulebook schema (light) + T4 store | |
-| 4 | T5 + T6 transform for Example 1 | |
-| 5 | T7 output validation | |
-| 6 | T8 jobs and API for the known path | |
-| 7 | T9 to T12 metadata/privacy test, AI draft (mock first), preview, approval flow | |
-| 8 | T0 synthetic second example, T13 UI, T14 end-to-end and demo, T15 docs | |
+| 1 | T1 open and validate input | Done (`561ed72`) |
+| 2 | T2 fingerprint | Done (`6b07a1b`) |
+| 3 | T3 rulebook schema (light) + T4 store | Done (`bf24fda`) |
+| 4a | T5 header and footer values | Done (`2400959`) |
+| 4b | T5 + T6 body builder, declared edits, output file for Example 1 | Done (`60bd28d`) |
+| 5 | T7 output validation | Done (`d7d1e0f`) |
+| 6 | T8 jobs and API for the known path | Done (`0b98171`) |
+| 7a | T9 + T10 metadata builder, privacy tests, AI client (mock and OpenRouter) | Done (`5eef5c5`) |
+| 7b | T11 + T12 placeholder preview, draft/preview/approve/chat flow | Done (`2585d97`) |
+| 8a | T0 synthetic second example (generator script + `samples/second_example_suffixes.docx`) | Done (`4936d1a`) |
+| 8b | T13 browser page + Playwright tests | Done (`24e40ca`) |
+| 8c | T14 end-to-end tests, demo script, T15 docs update | Done, awaiting commit |
 
 Decision: the second example (T0) is a **synthetic** packet we create. The client's allowed-edit list (B2)
 is **guessed from the sample analysis** and marked as an assumption in the rulebook.

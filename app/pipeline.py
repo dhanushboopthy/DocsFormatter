@@ -1,0 +1,200 @@
+"""Orchestration for one upload.
+
+Known layout:   validate -> fingerprint -> approved rulebook -> transform -> validate output.
+Unknown layout: validate -> fingerprint -> AI draft (kept in the job only) -> preview (+ chat) ->
+                approve preview (draft saved, real conversion) -> review real output (+ chat) ->
+                approve output (rulebook promoted to approved, reused from then on).
+An abandoned job never leaves an approved rulebook: only approve_output promotes. (Decision D4)
+"""
+
+from __future__ import annotations
+
+import logging
+import shutil
+from pathlib import Path
+
+from app import subjects, weeks
+from app.ai_client import AiError, build_metadata, draft_rulebook, revise_rulebook
+from app.config import settings
+from app.fingerprint import build_fingerprint, extract_blocks
+from app.jobs import Job, State, save_job
+from app.preview import render_preview_html
+from app.rulebook_store import load, lookup_approved, next_version, promote, save
+from app.transform import FormValues, transform
+from app.validate_in import validate_input
+from app.validate_out import OutputReport, validate_output
+
+log = logging.getLogger(__name__)
+
+SERVABLE = (State.OUTPUT_VALIDATED, State.DELIVERED)
+
+
+class InvalidUpload(Exception):
+    """The uploaded file failed input validation. `errors` are plain-language messages."""
+
+    def __init__(self, errors: list[str]):
+        super().__init__("; ".join(errors))
+        self.errors = errors
+
+
+class StateError(Exception):
+    """The requested action is not allowed in the job's current state (the API answers 409)."""
+
+
+def _report_dict(report: OutputReport) -> dict:
+    return {
+        "ok": report.ok,
+        "errors": report.errors,
+        "warnings": report.warnings,
+        "old_pages": report.old_pages,
+        "new_pages": report.new_pages,
+        "page_reduction": report.page_reduction,
+    }
+
+
+def _set(job: Job, state: State) -> None:
+    job.state = state
+    save_job(job)
+
+
+def _input_path(job: Job) -> Path:
+    return job.dir / job.input_file
+
+
+def _metadata(job: Job) -> dict:
+    blocks = extract_blocks(_input_path(job))
+    return build_metadata(blocks, build_fingerprint(blocks))
+
+
+def _convert(job: Job, rulebook: dict) -> None:
+    """Transform the saved upload with `rulebook`, validate the result, set the job state."""
+    input_path, output = _input_path(job), job.dir / "output.docx"
+    (job.dir / "output.pdf").unlink(missing_ok=True)
+    try:
+        result = transform(input_path, rulebook, FormValues(**job.form), settings.skin_path, output)
+        _set(job, State.TRANSFORMED)
+        out_report = validate_output(
+            input_path, output, result.applied_edits, rulebook, job.form, job.dir / "work",
+            with_pages=settings.check_pages,
+        )
+    except Exception as e:  # a crash becomes a failed job with a message, not a server error
+        log.exception("conversion failed for job %s", job.id)
+        output.unlink(missing_ok=True)
+        job.messages.append(f"The conversion failed: {e}")
+        _set(job, State.FAILED)
+        return
+
+    job.report = _report_dict(out_report)
+    if out_report.ok:
+        pdf = job.dir / "work" / "new" / "output.pdf"
+        if pdf.exists():
+            shutil.copyfile(pdf, job.dir / "output.pdf")
+        _set(job, State.OUTPUT_VALIDATED)
+        if job.file_name:
+            weeks.record(job.file_name, job.form["week"])
+        subjects.record(job.form["subject"])
+    else:
+        output.unlink(missing_ok=True)  # a failing output is never offered
+        job.messages += out_report.errors
+        _set(job, State.FAILED)
+
+
+def _draft(job: Job) -> None:
+    """Ask the AI for a draft from structure metadata only. The draft lives in the job, not the store."""
+    _set(job, State.RULEBOOK_DRAFTING)
+    try:
+        draft = draft_rulebook(_metadata(job))
+    except AiError as e:
+        job.messages.append(str(e))
+        _set(job, State.FINGERPRINTED)  # the upload is kept; the user can retry
+        return
+    job.draft = draft
+    job.rulebook_id, job.rulebook_version, job.rulebook_status = draft["rulebook_id"], draft["version"], "draft"
+    _set(job, State.PREVIEW_PENDING)
+
+
+def run(job: Job, input_path: Path) -> Job:
+    """Process an upload that is saved at `input_path` inside the job directory."""
+    report = validate_input(input_path)
+    if not report.ok:
+        raise InvalidUpload(report.errors)
+    job.input_file = input_path.name
+    _set(job, State.VALIDATED)
+
+    fingerprint = build_fingerprint(extract_blocks(input_path))
+    _set(job, State.FINGERPRINTED)
+
+    rulebook = lookup_approved(fingerprint, settings.rulebooks_dir)
+    if rulebook is None:
+        _draft(job)
+        return job
+    job.rulebook_id, job.rulebook_version, job.rulebook_status = rulebook["rulebook_id"], rulebook["version"], "approved"
+    _convert(job, rulebook)
+    return job
+
+
+def retry(job: Job) -> Job:
+    if job.state is not State.FINGERPRINTED or job.rulebook_id:
+        raise StateError("There is nothing to retry for this job.")
+    _draft(job)
+    return job
+
+
+def preview_html(job: Job) -> str:
+    if job.state is not State.PREVIEW_PENDING:
+        raise StateError("There is no preview to show for this job.")
+    return render_preview_html(job.draft, _metadata(job), job.form)
+
+
+def chat(job: Job, message: str) -> Job:
+    """Revise the rulebook from the user's feedback. Raises AiError (job untouched) or StateError."""
+    message = message.strip()
+    if not message:
+        raise ValueError("Please describe what you would like changed.")
+    previewing = job.state is State.PREVIEW_PENDING
+    reviewing = job.state in SERVABLE and job.rulebook_status == "draft"
+    if not (previewing or reviewing):
+        raise StateError("Feedback can only be given while previewing or reviewing a new layout.")
+
+    current = job.draft if previewing else load(job.rulebook_id, job.rulebook_version, settings.rulebooks_dir)
+    revised = revise_rulebook(_metadata(job), current, message)  # AiError leaves the job untouched
+
+    if previewing:
+        job.draft, job.rulebook_version = revised, revised["version"]
+    else:
+        revised["version"] = next_version(revised["rulebook_id"], settings.rulebooks_dir)
+        save(revised, settings.rulebooks_dir)
+        job.rulebook_version = revised["version"]
+    job.chat += [
+        {"from": "user", "text": message},
+        {"from": "system", "text": f"Created rulebook version {revised['version']}."},
+    ]
+    save_job(job)
+    if not previewing:
+        _convert(job, revised)
+    return job
+
+
+def approve_preview(job: Job) -> Job:
+    """The user accepted the preview: store the draft (still a draft) and convert the real file."""
+    if job.state is not State.PREVIEW_PENDING:
+        raise StateError("The preview is not waiting for approval.")
+    _set(job, State.PREVIEW_APPROVED)
+    draft = job.draft
+    draft["version"] = next_version(draft["rulebook_id"], settings.rulebooks_dir)
+    save(draft, settings.rulebooks_dir)
+    job.rulebook_version, job.draft = draft["version"], None
+    save_job(job)
+    _convert(job, draft)
+    return job
+
+
+def approve_output(job: Job) -> Job:
+    """The user accepted the real output ("Looks good"): only now is the rulebook approved."""
+    if job.state not in SERVABLE or job.rulebook_status != "draft":
+        raise StateError("There is no new layout waiting for approval on this job.")
+    promote(job.rulebook_id, job.rulebook_version, settings.rulebooks_dir)
+    job.rulebook_status = "approved"
+    job.messages.append("This layout is saved. The next packet with this layout will convert automatically.")
+    save_job(job)
+    return job

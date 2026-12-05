@@ -58,6 +58,33 @@ def make_docx(tmp_path):
     return _make
 
 
+@pytest.fixture
+def committed_rulebook() -> dict:
+    """A fresh deep copy of the hand-written Example 1 rulebook, safe to mutate in a test."""
+    import copy
+    import json
+
+    path = ROOT / "rulebooks" / "ela_prefix_spelling.v1.json"
+    return copy.deepcopy(json.loads(path.read_text()))
+
+
+SKIN = ROOT / "skin" / "template.docx"
+
+
+@pytest.fixture(scope="session")
+def skin_path() -> Path:
+    if not SKIN.exists():
+        pytest.skip("skin/template.docx not present")
+    return SKIN
+
+
+@pytest.fixture
+def skin_parts(skin_path) -> dict[str, bytes]:
+    from app.docx_parts import read_parts
+
+    return read_parts(skin_path)
+
+
 @pytest.fixture(scope="session")
 def old_sample() -> Path:
     if not OLD_SAMPLE.exists():

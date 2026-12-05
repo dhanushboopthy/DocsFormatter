@@ -61,6 +61,15 @@ def open_package(path: Path) -> Package:
     return Package(path=Path(path), names=z.namelist(), _zip=z)
 
 
+def read_parts(path: Path) -> dict[str, bytes]:
+    """Read every part of a package into a name -> bytes mapping (for copying and editing)."""
+    pkg = open_package(path)
+    try:
+        return {name: pkg.read(name) for name in pkg.names}
+    finally:
+        pkg.close()
+
+
 def write_package(parts: dict[str, bytes], dest: Path) -> None:
     """Write a new .docx from a name -> bytes mapping. [Content_Types].xml first."""
     order = sorted(parts, key=lambda n: (n != "[Content_Types].xml", n != "_rels/.rels", n))
