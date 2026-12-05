@@ -33,7 +33,9 @@
               <select name="level" id="level"></select>
             </label>
             <label>Subject
-              <select name="subject" id="subject"></select>
+              <input type="text" name="subject" id="subject" list="subject-options" maxlength="40"
+                     autocomplete="off" placeholder="e.g. ELA, Math">
+              <datalist id="subject-options"></datalist>
             </label>
             <label>Week
               <input type="number" name="week" min="1" max="52" placeholder="1 to 52">

@@ -20,7 +20,6 @@ from pathlib import Path
 from app.config import settings
 from app.docx_parts import NS, R_NS, W_NS, DocxError, open_package
 from app.edits import DEFAULT_COLLAPSE, apply_edits
-from app.transform import SUBJECT_LABELS
 
 W = "{%s}" % W_NS
 _CT = "{http://schemas.openxmlformats.org/package/2006/content-types}"
@@ -128,8 +127,9 @@ def check_header_footer(docx: Path, form: dict) -> list[str]:
     levels = re.findall(r"Level\s+(\S+)", text(header))
     if levels != [str(form["level"])]:
         errs.append(f"the header should show 'Level {form['level']}' exactly once (found {levels})")
-    label = SUBJECT_LABELS.get(form["subject"], form["subject"])
-    if text(header).count(label) != 1:
+    # The subject is typed freely ("Level", "B", "e"...), so count it outside the Level text.
+    label = str(form["subject"])
+    if re.sub(r"Level\s+\S+", "", text(header)).count(label) != 1:
         errs.append(f"the header should show '{label}' exactly once")
     weeks = re.findall(r"Week\s+(\d+)", text(footer))
     if weeks != [str(form["week"])]:

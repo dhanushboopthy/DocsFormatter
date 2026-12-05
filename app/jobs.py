@@ -47,6 +47,7 @@ class Job:
     draft: dict | None = None                   # the AI draft while it is only being previewed (not stored yet)
     rulebook_status: str | None = None          # "draft" until the user approves the real output
     chat: list[dict] = field(default_factory=list)  # [{"from": "user" | "system", "text": ...}]
+    file_name: str | None = None                # the uploaded file's own name, for the week suggestion
 
 
 def create_job(jobs_dir: Path) -> Job:
@@ -71,6 +72,7 @@ def save_job(job: Job) -> None:
         "draft": job.draft,
         "rulebook_status": job.rulebook_status,
         "chat": job.chat,
+        "file_name": job.file_name,
     }
     (job.dir / "job.json").write_text(json.dumps(data, indent=2) + "\n")
 
@@ -90,6 +92,7 @@ def load_job(jobs_dir: Path, job_id: str) -> Job:
         rulebook_version=data["rulebook_version"], report=data.get("report", {}),
         input_file=data.get("input_file"), draft=data.get("draft"),
         rulebook_status=data.get("rulebook_status"), chat=data.get("chat", []),
+        file_name=data.get("file_name"),
     )
 
 

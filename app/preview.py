@@ -10,7 +10,7 @@ from __future__ import annotations
 import html
 import re
 
-from app.transform import SUBJECT_LABELS, _matching_rules
+from app.transform import _matching_rules
 
 ROLE_LABELS = {
     "title": "Title",
@@ -90,7 +90,7 @@ def render_preview_html(rulebook: dict, metadata: dict, form: dict) -> str:
                 label += f" x{counts[role]}"
         boxes.append(_box(label, _tags(role, rules)))
 
-    subject = SUBJECT_LABELS.get(form["subject"], form["subject"])
+    subject = str(form["subject"])
     return (
         '<!doctype html><html><head><meta charset="utf-8"><style>' + _CSS + "</style></head><body>"
         '<div class="page">'

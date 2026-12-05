@@ -30,9 +30,6 @@ from app.rulebook_schema import ALLOWED_EDIT_OPS
 W = "{%s}" % W_NS
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 
-# The header shows the subject as a word, not the form code.
-SUBJECT_LABELS = {"ELA": "English"}
-
 # Run formatting that fights the skin's styles; bold / italic / underline are kept.
 _STRIP_RUN_FORMAT = {"rFonts", "sz", "szCs", "color", "shd", "highlight", "lang", "kern", "position"}
 _TEXT_WIDTH_TWIPS = 9360  # 6.5 inch of text width on a letter page with 1 inch margins
@@ -41,7 +38,7 @@ _TEXT_WIDTH_TWIPS = 9360  # 6.5 inch of text width on a letter page with 1 inch 
 @dataclass(frozen=True)
 class FormValues:
     level: str    # K, A, B, C or D
-    subject: str  # ELA (header shows "English" per the sample)
+    subject: str  # as typed on the form (checked by app.subjects.clean); shown in the header as is
     week: int
 
 
@@ -101,14 +98,12 @@ def _replace_once(root: etree._Element, pattern: str, replacement: str, what: st
 def apply_header_footer(skin_parts: dict[str, bytes], form: FormValues) -> dict[str, bytes]:
     """Put Level, Subject and Week into the skin's default header and footer.
     Returns a new mapping; only word/header2.xml and word/footer2.xml differ from the input."""
-    if form.subject not in SUBJECT_LABELS:
-        raise ValueError(f"unsupported subject {form.subject!r}; expected one of {sorted(SUBJECT_LABELS)}")
     out = dict(skin_parts)
 
     edits = {
         "word/header2.xml": [
             (r"Level\s+\S+", f"Level {form.level}", "level"),
-            (r"English", SUBJECT_LABELS[form.subject], "subject"),
+            (r"English", form.subject, "subject"),  # the skin's placeholder is the sample's "English"
         ],
         "word/footer2.xml": [(r"Week\s+\d+", f"Week {form.week}", "week")],
     }

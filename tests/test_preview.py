@@ -25,7 +25,7 @@ def visible_text(page: str) -> str:
 def test_header_footer_and_watermark_bands_show_the_form_values(old_sample, committed_rulebook):
     page = render_preview_html(committed_rulebook, metadata_for(old_sample), FORM)
     text = visible_text(page)
-    assert "Level D" in text and "English" in text
+    assert "Level D" in text and "ELA" in text and "English" not in text  # subject shown as typed
     assert "Week 1" in text
     assert "Watermark" in text
 
@@ -94,7 +94,7 @@ def test_preview_text_is_only_structure_words(old_sample, committed_rulebook):
     from app.rulebook_schema import OPS
     from app.preview import PREVIEW_WORDS
 
-    allowed = set(re.findall(r"[a-z]+", " ".join([*ROLES, *OPS, *PREVIEW_WORDS, "level", "english", "week"]).lower()))
+    allowed = set(re.findall(r"[a-z]+", " ".join([*ROLES, *OPS, *PREVIEW_WORDS, "level", FORM["subject"], "week"]).lower()))
     # "d" is the Level value; "v" and "x" are the letters in number formats such as v1, x24 and 6x4.
     stray = set(re.findall(r"[a-z]+", visible_text(
         render_preview_html(committed_rulebook, metadata_for(old_sample), FORM)).lower())) - allowed - {"d", "v", "x"}

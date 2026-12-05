@@ -54,7 +54,7 @@ Non-goals (POC)
 | U1 | Level (K/A/B/C/D), Subject and Week come from an upload form | User |
 | U2 | Same watermark and branding images for all levels | User |
 | U3 | About 30% page reduction is a **warning**, not a hard failure; spacing has hard floors | User |
-| U4 | ELA only | User |
+| U4 | ~~ELA only~~ Subject is typed freely (ELA and earlier subjects are suggested) and shown in the header exactly as typed; ELA is no longer shown as "English" | User |
 | U5 | LLM via OpenRouter (OpenAI-compatible), key in `OPENROUTER_API_KEY` | User |
 | U6 | Preview before applying a new rulebook is a **placeholder** (structure-only) preview | User |
 | D1 | Keep the original, one-module-per-concern layout (about 12 files) | Review |

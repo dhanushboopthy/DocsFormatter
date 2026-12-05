@@ -31,7 +31,8 @@ class Settings(BaseSettings):
     week_min: int = 1
     week_max: int = 52
     levels: tuple[str, ...] = ("K", "A", "B", "C", "D")
-    subjects: tuple[str, ...] = ("ELA",)  # ELA only for the POC (decision U4)
+    # Suggested first on the form; any subject can be typed (see app/subjects.py).
+    subjects: tuple[str, ...] = ("ELA",)
 
 
 settings = Settings()

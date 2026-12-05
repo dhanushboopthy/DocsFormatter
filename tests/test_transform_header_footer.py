@@ -37,14 +37,22 @@ def test_form_values_replace_skin_values(skin_parts):
     out = apply_header_footer(skin_parts, FORM)
     header, footer = all_text(out["word/header2.xml"]), all_text(out["word/footer2.xml"])
     assert "Level B" in header and "Level D" not in header
-    assert "English" in header  # ELA is shown as "English"
+    assert "ELA" in header and "English" not in header  # the subject is shown exactly as typed
     assert "Week 7" in footer and "Week 1 " not in footer
+
+
+@pytest.mark.parametrize("subject", ["Math", "Social Studies", "Arts & Crafts", "Pre-K Reading", "English"])
+def test_any_typed_subject_goes_into_the_header_as_typed(skin_parts, subject):
+    out = apply_header_footer(skin_parts, FormValues("B", subject, 7))
+    header = all_text(out["word/header2.xml"])
+    assert header.startswith("Level B") and header.rstrip().endswith(subject)
+    assert header.count(subject) == 1
 
 
 def test_each_value_appears_exactly_once(skin_parts):
     out = apply_header_footer(skin_parts, FORM)
     assert all_text(out["word/header2.xml"]).count("Level B") == 1
-    assert all_text(out["word/header2.xml"]).count("English") == 1
+    assert all_text(out["word/header2.xml"]).count("ELA") == 1
     assert all_text(out["word/footer2.xml"]).count("Week 7") == 1
 
 
@@ -93,7 +101,7 @@ def split_run_parts() -> dict[str, bytes]:
 
 def test_text_split_across_runs_is_replaced_once():
     out = apply_header_footer(split_run_parts(), FORM)
-    assert paragraph_texts(out["word/header2.xml"]) == ["Level B      English"]
+    assert paragraph_texts(out["word/header2.xml"]) == ["Level B      ELA"]
     assert paragraph_texts(out["word/footer2.xml"]) == ["Week 7"]
 
 
@@ -105,6 +113,6 @@ def test_runs_and_their_formatting_are_kept():
     assert runs[0].find("w:rPr/w:b", NS) is not None  # bold on the first run survives
 
 
-def test_unknown_subject_is_rejected(skin_parts):
-    with pytest.raises(ValueError, match="subject"):
-        apply_header_footer(skin_parts, FormValues("B", "Math", 1))
+def test_a_subject_not_in_the_suggestions_is_accepted(skin_parts):
+    out = apply_header_footer(skin_parts, FormValues("B", "Math", 1))
+    assert "Math" in all_text(out["word/header2.xml"])

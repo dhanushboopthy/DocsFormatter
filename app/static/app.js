@@ -114,17 +114,22 @@ $("upload-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const form = e.target;
   if (!form.file.files.length) { setStatus("Please choose a .docx file.", true); return; }
-  if (!form.week.value.trim()) {
-    // Convert sits beside the folded details, so the week may not have been seen yet.
+  // Convert sits beside the folded details, so an empty field may not have been seen yet.
+  const missing = [
+    [form.subject, "Please enter the subject in Packet details."],
+    [form.week, "Please enter the week (1 to 52) in Packet details."],
+  ].find(([field]) => !field.value.trim());
+  if (missing) {
     setDetailsOpen(true);
-    form.week.focus();
-    setStatus("Please enter the week (1 to 52) in Packet details.", true);
+    missing[0].focus();
+    setStatus(missing[1], true);
     return;
   }
   justSaved = false;
   ["step-preview", "step-chat", "step-output", "retry"].forEach((id) => show(id, false));
   setStatus("Uploading and checking... this can take a moment.");
   await run(() => api("/api/jobs", { method: "POST", body: new FormData(form) }), (m) => setStatus(m, true));
+  loadOptions();  // a subject that just converted is suggested from now on
 });
 
 // Packet details (level, subject, week) and Convert stay folded away until a file is chosen
@@ -143,6 +148,16 @@ function syncFile() {
   else setStatus("");
   show("upload-actions", isDocx);
   if (!isDocx) setDetailsOpen(false);
+  if (isDocx) suggestWeek(file);
+}
+
+// Same file name as an earlier packet: suggest the week after its last converted one (1 if new).
+// Only a suggestion: the user can still change it in Packet details.
+async function suggestWeek(file) {
+  try {
+    const { week } = await api(`/api/weeks/next?name=${encodeURIComponent(file.name)}`);
+    if ($("upload-form").file.files[0] === file) $("upload-form").week.value = week;  // still the chosen file
+  } catch { /* no suggestion: the user fills the week in */ }
 }
 
 $("upload-form").file.addEventListener("change", syncFile);
@@ -186,7 +201,9 @@ $("approve-output").addEventListener("click", () => {
 async function loadOptions() {
   const { levels, subjects } = await api("/api/options");
   $("level").replaceChildren(...levels.map((l) => new Option(l, l)));
-  $("subject").replaceChildren(...subjects.map((s) => new Option(s, s)));
+  // Subject is typed freely; the datalist only suggests. Prefill the first suggestion once.
+  $("subject-options").replaceChildren(...subjects.map((s) => Object.assign(document.createElement("option"), { value: s })));
+  if (!$("subject").value && subjects.length) $("subject").value = subjects[0];
 }
 
 loadOptions();

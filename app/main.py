@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from app import pipeline
+from app import pipeline, subjects, weeks
 from app.ai_client import AiError
 from app.config import settings
 from app.jobs import Job, State, create_job, delete_job, load_job, save_job
@@ -58,12 +58,12 @@ def _job_response(job: Job) -> dict:
     }
 
 
-def _form_errors(level: str, subject: str, week: str) -> list[str]:
+def _form_errors(level: str, subject_error: str | None, week: str) -> list[str]:
     errors = []
     if level not in settings.levels:
         errors.append(f"Level must be one of {', '.join(settings.levels)}.")
-    if subject not in settings.subjects:
-        errors.append(f"Subject must be one of {', '.join(settings.subjects)}.")
+    if subject_error:
+        errors.append(subject_error)
     if not (week.isdigit() and settings.week_min <= int(week) <= settings.week_max):
         errors.append(f"Week must be a number from {settings.week_min} to {settings.week_max}.")
     return errors
@@ -76,7 +76,13 @@ def healthz() -> dict:
 
 @app.get("/api/options")
 def options() -> dict:
-    return {"levels": list(settings.levels), "subjects": list(settings.subjects)}
+    return {"levels": list(settings.levels), "subjects": subjects.suggestions()}
+
+
+@app.get("/api/weeks/next")
+def suggested_week(name: str) -> dict:
+    """The week to suggest for a file with this name: one after its last converted week, else 1."""
+    return {"week": weeks.next_week(name)}
 
 
 @app.post("/api/jobs")
@@ -86,12 +92,14 @@ def create_job_route(
     subject: str = Form(...),
     week: str = Form(...),
 ) -> dict:
-    errors = _form_errors(level, subject, week)
+    subject, subject_error = subjects.clean(subject)
+    errors = _form_errors(level, subject_error, week)
     if errors:
         raise HTTPException(status_code=422, detail=errors)
 
     job = create_job(settings.jobs_dir)
     job.form = {"level": level, "subject": subject, "week": int(week)}
+    job.file_name = Path(file.filename or "").name or None  # only the name, never a client path
     save_job(job)
     input_path = job.dir / ("input" + Path(file.filename or "").suffix.lower())
     with open(input_path, "wb") as out:

@@ -83,10 +83,12 @@ def page(browser, server):
     context.close()
 
 
-def upload(page, path, level="D", week="1"):
+def upload(page, path, level="D", week="1", subject=None):
     page.set_input_files("input[name=file]", str(path))
     page.click("#details-toggle")
     page.select_option("#level", level)
+    if subject is not None:
+        page.fill("#subject", subject)
     page.fill("input[name=week]", week)
     page.click(CONVERT)
 
@@ -110,7 +112,9 @@ def reach_preview(page):
 def test_page_loads_with_the_form_and_options(page):
     expect(page).to_have_title("ELA Packet Formatter")
     assert page.locator("#level option").all_inner_texts() == ["K", "A", "B", "C", "D"]
-    assert page.locator("#subject option").all_inner_texts() == ["ELA"]
+    expect(page.locator("#subject-options option")).to_have_count(1)
+    assert page.locator("#subject-options option").first.get_attribute("value") == "ELA"
+    expect(page.locator("#subject")).to_have_value("ELA")  # a text box, prefilled with the first suggestion
     for step in ("#step-preview", "#step-chat", "#step-output"):
         expect(page.locator(step)).to_be_hidden()
     assert "Do not paste document text" in page.locator("#step-chat .hint").text_content()
@@ -141,10 +145,51 @@ def test_details_toggle_appears_after_a_file_and_opens_the_fields(page, tmp_path
     expect(page.locator(CONVERT)).to_be_visible()
 
 
+def test_week_is_filled_in_from_the_file_name(page, old_sample, tmp_path):
+    week = page.locator("input[name=week]")
+    page.set_input_files("input[name=file]", str(old_sample))
+    expect(week).to_have_value("1")
+
+    page.click(CONVERT)  # details closed: the suggested week is used as is
+    expect(page.locator("#step-output")).to_be_visible()
+
+    other = tmp_path / "another.docx"
+    other.write_bytes(b"x")
+    page.set_input_files("input[name=file]", str(other))
+    expect(week).to_have_value("1")
+    page.set_input_files("input[name=file]", str(old_sample))
+    expect(week).to_have_value("2")
+
+
+def test_a_typed_subject_is_used_and_then_suggested(page, old_sample):
+    upload(page, old_sample, subject="Science")
+    expect(page.locator("#step-output")).to_be_visible()
+    expect(page.locator("#subject-options option[value='Science']")).to_have_count(1)
+
+
+def test_convert_with_an_empty_subject_opens_the_details_and_asks_for_it(page, tmp_path):
+    f = tmp_path / "packet.docx"
+    f.write_bytes(b"x")
+    page.set_input_files("input[name=file]", str(f))
+    page.click("#details-toggle")
+    page.fill("#subject", "")
+    page.click("#details-toggle")
+    page.click(CONVERT)
+    expect(page.locator("#packet-details")).to_be_visible()
+    expect(page.locator("#subject")).to_be_focused()
+    expect(page.locator("#upload-status")).to_contain_text("subject")
+    expect(page.locator("#step-output")).to_be_hidden()
+
+
 def test_convert_with_the_details_closed_and_no_week_opens_them(page, tmp_path):
     f = tmp_path / "packet.docx"
     f.write_bytes(b"x")
     page.set_input_files("input[name=file]", str(f))
+    expect(page.locator("input[name=week]")).to_have_value("1")
+    page.click("#details-toggle")
+    page.fill("input[name=week]", "")
+    page.click("#details-toggle")
+    expect(page.locator("#packet-details")).to_be_hidden()
     page.click(CONVERT)
     expect(page.locator("#packet-details")).to_be_visible()
     expect(page.locator("input[name=week]")).to_be_focused()

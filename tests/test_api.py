@@ -94,6 +94,57 @@ def test_each_upload_gets_its_own_job(client, old_sample):
     assert len(job_dirs(client)) == 2
 
 
+# ---- typed subject -----------------------------------------------------------------------------
+
+def test_a_typed_subject_is_converted_and_shown_in_the_header(client, old_sample, tmp_path):
+    created = post(client, old_sample, subject="  Social   Studies ").json()
+    assert created["state"] == "OUTPUT_VALIDATED", created
+    header = header_text(client.get(created["downloads"]["docx"]).content, tmp_path)
+    assert "Social Studies" in header  # outer spaces trimmed, inner runs of spaces made one
+
+
+def test_subject_suggestions_start_with_ela_and_add_converted_subjects(client, old_sample, monkeypatch):
+    assert client.get("/api/options").json()["subjects"] == ["ELA"]
+    post(client, old_sample, subject="Math")
+    post(client, old_sample, subject="math")  # same subject, other case: listed once, first spelling kept
+    assert client.get("/api/options").json()["subjects"] == ["ELA", "Math"]
+
+    bad = OutputReport(ok=False, errors=["1 piece(s) of the original text are missing from the output"])
+    monkeypatch.setattr("app.pipeline.validate_output", lambda *a, **k: bad)
+    post(client, old_sample, subject="Science")  # failed: not suggested
+    assert client.get("/api/options").json()["subjects"] == ["ELA", "Math"]
+
+
+# ---- week suggestion by file name --------------------------------------------------------------
+
+def next_week(client, name):
+    r = client.get("/api/weeks/next", params={"name": name})
+    assert r.status_code == 200, r.text
+    return r.json()["week"]
+
+
+def test_week_suggestion_starts_at_one_and_follows_successful_conversions(client, old_sample):
+    assert next_week(client, "Packet.docx") == 1
+    assert post(client, old_sample, week="1", name="Packet.docx").json()["state"] == "OUTPUT_VALIDATED"
+    assert next_week(client, "Packet.docx") == 2
+    assert next_week(client, "packet.DOCX") == 2
+    assert next_week(client, "Other.docx") == 1
+
+
+def test_a_failed_conversion_does_not_use_up_a_week(client, old_sample, monkeypatch):
+    bad = OutputReport(ok=False, errors=["1 piece(s) of the original text are missing from the output"])
+    monkeypatch.setattr("app.pipeline.validate_output", lambda *a, **k: bad)
+    assert post(client, old_sample, week="1", name="Packet.docx").json()["state"] == "FAILED"
+    assert next_week(client, "Packet.docx") == 1
+
+
+def test_a_rejected_upload_does_not_use_up_a_week(client, tmp_path):
+    bad = tmp_path / "Packet.docx"
+    bad.write_bytes(b"not a zip")
+    assert post(client, bad, week="1").status_code == 400
+    assert next_week(client, "Packet.docx") == 1
+
+
 # ---- a failing output is never offered ---------------------------------------------------------
 
 def test_failed_validation_blocks_the_download(client, old_sample, monkeypatch):
@@ -109,7 +160,9 @@ def test_failed_validation_blocks_the_download(client, old_sample, monkeypatch):
 # ---- bad input is refused before any work ------------------------------------------------------
 
 @pytest.mark.parametrize("kwargs", [
-    {"level": "Z"}, {"subject": "Math"}, {"week": "0"}, {"week": "53"}, {"week": "abc"},
+    {"level": "Z"}, {"week": "0"}, {"week": "53"}, {"week": "abc"},
+    {"subject": ""}, {"subject": "   "}, {"subject": "M" * 41}, {"subject": "<b>Math</b>"}, {"subject": "Math\\1"},
+    {"subject": "-Math"},
 ])
 def test_invalid_form_values_are_rejected_without_a_job(client, old_sample, kwargs):
     r = post(client, old_sample, **kwargs)

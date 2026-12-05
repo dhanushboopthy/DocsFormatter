@@ -139,6 +139,19 @@ def test_wrong_week_is_reported(real_output):
     assert any("Week 9" in e for e in errs)
 
 
+def test_wrong_subject_is_reported(real_output):
+    errs = check_header_footer(real_output[0], {**FORM, "subject": "Math"})
+    assert any("Math" in e for e in errs)
+
+
+@pytest.mark.parametrize("subject", ["Level", "B", "e", "Week"])
+def test_a_subject_that_also_appears_in_the_level_text_still_passes(old_sample, skin_path, committed_rulebook,
+                                                                    tmp_path, subject):
+    out = tmp_path / "out.docx"
+    transform(old_sample, committed_rulebook, FormValues("B", subject, 7), skin_path, out)
+    assert check_header_footer(out, {**FORM, "subject": subject}) == []
+
+
 def test_duplicate_value_is_reported(real_output, tmp_path):
     def duplicate_first_paragraph(xml):
         root = etree.fromstring(xml)

@@ -13,6 +13,7 @@ import logging
 import shutil
 from pathlib import Path
 
+from app import subjects, weeks
 from app.ai_client import AiError, build_metadata, draft_rulebook, revise_rulebook
 from app.config import settings
 from app.fingerprint import build_fingerprint, extract_blocks
@@ -89,6 +90,9 @@ def _convert(job: Job, rulebook: dict) -> None:
         if pdf.exists():
             shutil.copyfile(pdf, job.dir / "output.pdf")
         _set(job, State.OUTPUT_VALIDATED)
+        if job.file_name:
+            weeks.record(job.file_name, job.form["week"])
+        subjects.record(job.form["subject"])
     else:
         output.unlink(missing_ok=True)  # a failing output is never offered
         job.messages += out_report.errors
