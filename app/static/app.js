@@ -114,6 +114,13 @@ $("upload-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const form = e.target;
   if (!form.file.files.length) { setStatus("Please choose a .docx file.", true); return; }
+  if (!form.week.value.trim()) {
+    // Convert sits beside the folded details, so the week may not have been seen yet.
+    setDetailsOpen(true);
+    form.week.focus();
+    setStatus("Please enter the week (1 to 52) in Packet details.", true);
+    return;
+  }
   justSaved = false;
   ["step-preview", "step-chat", "step-output", "retry"].forEach((id) => show(id, false));
   setStatus("Uploading and checking... this can take a moment.");
@@ -127,11 +134,19 @@ function setDetailsOpen(open) {
   show("packet-details", open);
 }
 
-$("upload-form").file.addEventListener("change", (e) => {
-  const chosen = e.target.files.length > 0;
-  show("details-toggle", chosen);
-  if (!chosen) setDetailsOpen(false);
-});
+// Runs on change and on load: browsers such as Firefox keep a chosen file across a reload
+// without firing `change`.
+function syncFile() {
+  const file = $("upload-form").file.files[0];
+  const isDocx = Boolean(file) && file.name.toLowerCase().endsWith(".docx");
+  if (file && !isDocx) setStatus(`"${file.name}" is not a Word file. Please choose a .docx packet.`, true);
+  else setStatus("");
+  show("upload-actions", isDocx);
+  if (!isDocx) setDetailsOpen(false);
+}
+
+$("upload-form").file.addEventListener("change", syncFile);
+window.addEventListener("pageshow", syncFile);
 
 $("details-toggle").addEventListener("click", () => {
   setDetailsOpen($("details-toggle").getAttribute("aria-expanded") !== "true");
@@ -175,3 +190,4 @@ async function loadOptions() {
 }
 
 loadOptions();
+syncFile();

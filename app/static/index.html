@@ -21,9 +21,12 @@
         <label class="file">Packet (.docx)
           <input type="file" name="file" accept=".docx">
         </label>
-        <button id="details-toggle" type="button" class="toggle" aria-expanded="false" aria-controls="packet-details" hidden>
-          Packet details <span class="chevron" aria-hidden="true">&#9662;</span>
-        </button>
+        <div id="upload-actions" class="actions" hidden>
+          <button id="details-toggle" type="button" class="toggle" aria-expanded="false" aria-controls="packet-details">
+            Packet details <span class="chevron" aria-hidden="true">&#9662;</span>
+          </button>
+          <button type="submit">Convert</button>
+        </div>
         <div id="packet-details" hidden>
           <div class="row">
             <label>Level
@@ -36,7 +39,6 @@
               <input type="number" name="week" min="1" max="52" placeholder="1 to 52">
             </label>
           </div>
-          <button type="submit">Convert</button>
         </div>
       </form>
       <p id="upload-status" role="status"></p>

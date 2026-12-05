@@ -127,16 +127,62 @@ def test_details_toggle_appears_after_a_file_and_opens_the_fields(page, tmp_path
     page.set_input_files("input[name=file]", str(f))
     toggle = page.locator("#details-toggle")
     expect(toggle).to_be_visible()
+    expect(page.locator(CONVERT)).to_be_visible()  # beside the toggle, without opening it
     expect(toggle).to_have_attribute("aria-expanded", "false")
     expect(page.locator("#packet-details")).to_be_hidden()
 
     toggle.click()
     expect(toggle).to_have_attribute("aria-expanded", "true")
-    for shown in ("#level", "#subject", "input[name=week]", CONVERT):
+    for shown in ("#level", "#subject", "input[name=week]"):
         expect(page.locator(shown)).to_be_visible()
 
     toggle.click()
     expect(page.locator("#packet-details")).to_be_hidden()
+    expect(page.locator(CONVERT)).to_be_visible()
+
+
+def test_convert_with_the_details_closed_and_no_week_opens_them(page, tmp_path):
+    f = tmp_path / "packet.docx"
+    f.write_bytes(b"x")
+    page.set_input_files("input[name=file]", str(f))
+    page.click(CONVERT)
+    expect(page.locator("#packet-details")).to_be_visible()
+    expect(page.locator("input[name=week]")).to_be_focused()
+    expect(page.locator("#upload-status")).to_contain_text("week")
+    expect(page.locator("#step-output")).to_be_hidden()
+
+
+def test_a_file_that_is_not_docx_is_named_and_gets_no_toggle(page, tmp_path):
+    f = tmp_path / "Untitled.pdf"
+    f.write_bytes(b"%PDF-1.4")
+    page.set_input_files("input[name=file]", str(f))
+    status = page.locator("#upload-status")
+    expect(status).to_contain_text("Untitled.pdf")
+    expect(status).to_contain_text(".docx")
+    expect(status).to_have_class(re.compile("error"))
+    expect(page.locator("#details-toggle")).to_be_hidden()
+
+    docx = tmp_path / "packet.docx"
+    docx.write_bytes(b"x")
+    page.set_input_files("input[name=file]", str(docx))
+    expect(status).to_be_empty()
+    expect(page.locator("#details-toggle")).to_be_visible()
+
+
+def test_a_file_kept_by_the_browser_on_reload_still_shows_the_toggle(browser, server, tmp_path):
+    """Firefox keeps a chosen file across a reload without firing `change`; the page must check it on load."""
+    f = tmp_path / "packet.docx"
+    f.write_bytes(b"x")
+    context = browser.new_context()
+    pg = context.new_page()
+    # Choose the file before app.js runs, as a restored form would, so no change event reaches it.
+    pg.route("**/static/app.js", lambda route: route.abort())
+    pg.goto(server)
+    pg.set_input_files("input[name=file]", str(f))
+    pg.unroute("**/static/app.js")
+    pg.add_script_tag(url="/static/app.js", type="module")
+    expect(pg.locator("#details-toggle")).to_be_visible()
+    context.close()
 
 
 def test_clearing_the_file_hides_the_details_again(page, tmp_path):
@@ -145,7 +191,7 @@ def test_clearing_the_file_hides_the_details_again(page, tmp_path):
     page.set_input_files("input[name=file]", str(f))
     page.click("#details-toggle")
     page.set_input_files("input[name=file]", [])
-    for hidden in ("#details-toggle", "#packet-details"):
+    for hidden in ("#details-toggle", "#packet-details", CONVERT):
         expect(page.locator(hidden)).to_be_hidden()
 
 

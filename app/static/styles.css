@@ -71,8 +71,9 @@ button {
 button:hover:not(:disabled) { background: var(--blue-dark); box-shadow: 0 2px 8px rgba(46, 116, 181, .3); }
 button.secondary { background: #fff; color: var(--blue); }
 button.secondary:hover:not(:disabled) { background: var(--blue-soft); box-shadow: none; }
+.actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1rem; }
 button.toggle {
-  display: inline-flex; align-items: center; gap: .5rem; margin-top: 1rem;
+  display: inline-flex; align-items: center; gap: .5rem;
   background: #fff; color: var(--blue);
 }
 button.toggle:hover:not(:disabled) { background: var(--blue-soft); box-shadow: none; }
