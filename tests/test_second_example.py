@@ -38,8 +38,11 @@ def test_it_has_a_different_structure_from_the_client_sample(old_sample):
     assert fingerprint(SECOND).hash != fingerprint(old_sample).hash
 
 
-def test_no_approved_rulebook_matches_it():
-    assert lookup_approved(fingerprint(SECOND), ROOT / "rulebooks") is None
+def test_the_hand_written_rulebook_does_not_match_it(tmp_path):
+    """Only the committed hand-written rulebook counts. Layouts saved by a running app are runtime
+    data in rulebooks/ and must not change this result."""
+    shutil.copy(ROOT / "rulebooks" / "ela_prefix_spelling.v1.json", tmp_path)
+    assert lookup_approved(fingerprint(SECOND), tmp_path) is None
 
 
 def test_it_shares_no_text_with_the_client_sample(old_sample):

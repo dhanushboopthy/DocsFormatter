@@ -84,8 +84,8 @@ def page(browser, server):
 
 
 def upload(page, path, level="D", week="1"):
-    if path is not None:
-        page.set_input_files("input[name=file]", str(path))
+    page.set_input_files("input[name=file]", str(path))
+    page.click("#details-toggle")
     page.select_option("#level", level)
     page.fill("input[name=week]", week)
     page.click(CONVERT)
@@ -116,10 +116,37 @@ def test_page_loads_with_the_form_and_options(page):
     assert "Do not paste document text" in page.locator("#step-chat .hint").text_content()
 
 
-def test_missing_file_is_asked_for(page):
-    upload(page, None)
-    expect(page.locator("#upload-status")).to_contain_text("choose")
-    expect(page.locator("#upload-status")).to_have_class(re.compile("error"))
+def test_details_and_convert_are_hidden_until_a_file_is_chosen(page):
+    for hidden in ("#details-toggle", "#packet-details", CONVERT):
+        expect(page.locator(hidden)).to_be_hidden()
+
+
+def test_details_toggle_appears_after_a_file_and_opens_the_fields(page, tmp_path):
+    f = tmp_path / "packet.docx"
+    f.write_bytes(b"x")
+    page.set_input_files("input[name=file]", str(f))
+    toggle = page.locator("#details-toggle")
+    expect(toggle).to_be_visible()
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+    expect(page.locator("#packet-details")).to_be_hidden()
+
+    toggle.click()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    for shown in ("#level", "#subject", "input[name=week]", CONVERT):
+        expect(page.locator(shown)).to_be_visible()
+
+    toggle.click()
+    expect(page.locator("#packet-details")).to_be_hidden()
+
+
+def test_clearing_the_file_hides_the_details_again(page, tmp_path):
+    f = tmp_path / "packet.docx"
+    f.write_bytes(b"x")
+    page.set_input_files("input[name=file]", str(f))
+    page.click("#details-toggle")
+    page.set_input_files("input[name=file]", [])
+    for hidden in ("#details-toggle", "#packet-details"):
+        expect(page.locator(hidden)).to_be_hidden()
 
 
 def test_form_errors_are_shown_inline(page, old_sample):

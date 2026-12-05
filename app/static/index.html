@@ -7,29 +7,45 @@
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
-  <main>
-    <h1>ELA Packet Formatter</h1>
+  <header class="top">
+    <div class="top-inner">
+      <h1>ELA Packet Formatter</h1>
+      <span class="tagline">Turn a homework packet into the house style</span>
+    </div>
+  </header>
 
+  <main>
     <section id="step-upload">
       <h2>1. Upload a packet</h2>
       <form id="upload-form" novalidate>
-        <label>Packet (.docx) <input type="file" name="file" accept=".docx"></label>
-        <label>Level
-          <select name="level" id="level"></select>
+        <label class="file">Packet (.docx)
+          <input type="file" name="file" accept=".docx">
         </label>
-        <label>Subject
-          <select name="subject" id="subject"></select>
-        </label>
-        <label>Week <input type="number" name="week" min="1" max="52"></label>
-        <button type="submit">Convert</button>
+        <button id="details-toggle" type="button" class="toggle" aria-expanded="false" aria-controls="packet-details" hidden>
+          Packet details <span class="chevron" aria-hidden="true">&#9662;</span>
+        </button>
+        <div id="packet-details" hidden>
+          <div class="row">
+            <label>Level
+              <select name="level" id="level"></select>
+            </label>
+            <label>Subject
+              <select name="subject" id="subject"></select>
+            </label>
+            <label>Week
+              <input type="number" name="week" min="1" max="52" placeholder="1 to 52">
+            </label>
+          </div>
+          <button type="submit">Convert</button>
+        </div>
       </form>
       <p id="upload-status" role="status"></p>
-      <button id="retry" type="button" hidden>Try again</button>
+      <button id="retry" type="button" class="secondary" hidden>Try again</button>
     </section>
 
     <section id="step-preview" hidden>
       <h2>2. New layout detected: review the preview</h2>
-      <p>This layout is new. The preview shows structure only (no document text was sent to the AI).</p>
+      <p class="lead">This layout is new. The preview shows structure only (no document text was sent to the AI).</p>
       <div id="preview-frame"></div>
       <button id="approve-preview" type="button">Looks right, convert my file</button>
     </section>
@@ -37,7 +53,7 @@
     <section id="step-output" hidden>
       <h2>3. Result</h2>
       <ul id="validation"></ul>
-      <p><a id="download-docx" href="#">Download .docx</a> <span id="pdf-part">· <a id="view-pdf" href="#" target="_blank">View as PDF</a></span></p>
+      <p class="downloads"><a id="download-docx" href="#">Download .docx</a><span id="pdf-part"><a id="view-pdf" href="#" target="_blank">View as PDF</a></span></p>
       <button id="approve-output" type="button" hidden>Looks good, save this layout for future packets</button>
       <p id="saved-note" role="status" hidden></p>
     </section>
@@ -48,7 +64,7 @@
       <ol id="chat-log"></ol>
       <form id="chat-form">
         <input type="text" id="chat-input" placeholder="e.g. Put the word list in 4 columns">
-        <button type="submit">Send</button>
+        <button type="submit" class="secondary">Send</button>
       </form>
       <p id="chat-error" class="error" role="alert"></p>
     </section>

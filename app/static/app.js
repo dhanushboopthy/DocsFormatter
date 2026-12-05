@@ -34,9 +34,10 @@ function busy(on) {
 
 function show(id, on) { $(id).hidden = !on; }
 
-function listItem(text) {
+function listItem(text, kind = "") {
   const li = document.createElement("li");
   li.textContent = text;
+  if (kind) li.className = kind;  // ok / info / warn / err: styled in styles.css
   return li;
 }
 
@@ -62,13 +63,13 @@ function renderChat() {
 function renderOutput() {
   const report = job.report || {};
   const items = [];
-  if (report.ok) items.push("All checks passed: the file is valid, nothing was lost, and the header, footer and watermark are present.");
-  (report.errors || []).forEach((e) => items.push(e));
+  if (report.ok) items.push(["All checks passed: the file is valid, nothing was lost, and the header, footer and watermark are present.", "ok"]);
+  (report.errors || []).forEach((e) => items.push([e, "err"]));
   if (report.old_pages) {
-    items.push(`Pages: ${report.old_pages} to ${report.new_pages} (${Math.round(report.page_reduction * 100)}% fewer, approximate).`);
+    items.push([`Pages: ${report.old_pages} to ${report.new_pages} (${Math.round(report.page_reduction * 100)}% fewer, approximate).`, "info"]);
   }
-  (report.warnings || []).forEach((w) => items.push(w));
-  $("validation").replaceChildren(...items.map(listItem));
+  (report.warnings || []).forEach((w) => items.push([w, "warn"]));
+  $("validation").replaceChildren(...items.map(([text, kind]) => listItem(text, kind)));
   $("download-docx").href = job.downloads.docx || "#";
   show("pdf-part", Boolean(job.downloads.pdf));
   $("view-pdf").href = job.downloads.pdf || "#";
@@ -117,6 +118,23 @@ $("upload-form").addEventListener("submit", async (e) => {
   ["step-preview", "step-chat", "step-output", "retry"].forEach((id) => show(id, false));
   setStatus("Uploading and checking... this can take a moment.");
   await run(() => api("/api/jobs", { method: "POST", body: new FormData(form) }), (m) => setStatus(m, true));
+});
+
+// Packet details (level, subject, week) and Convert stay folded away until a file is chosen
+// and the user opens them with the toggle.
+function setDetailsOpen(open) {
+  $("details-toggle").setAttribute("aria-expanded", String(open));
+  show("packet-details", open);
+}
+
+$("upload-form").file.addEventListener("change", (e) => {
+  const chosen = e.target.files.length > 0;
+  show("details-toggle", chosen);
+  if (!chosen) setDetailsOpen(false);
+});
+
+$("details-toggle").addEventListener("click", () => {
+  setDetailsOpen($("details-toggle").getAttribute("aria-expanded") !== "true");
 });
 
 $("retry").addEventListener("click", () => {

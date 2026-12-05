@@ -102,7 +102,24 @@ def test_real_draft_sends_the_expected_request(real_mode, old_sample, committed_
     assert request.headers["authorization"] == "Bearer test-key"
     assert body["model"] == "test/model"
     assert body["response_format"] == {"type": "json_object"}
+    # never route to a provider that would silently ignore JSON mode
+    assert body["provider"] == {"require_parameters": True}
     assert [m["role"] for m in body["messages"]] == ["system", "user"]
+
+
+def test_openrouter_only_field_is_not_sent_to_other_providers(real_mode, old_sample, committed_rulebook, monkeypatch):
+    """NVIDIA, Groq and others use the same chat API but may reject OpenRouter's `provider` field."""
+    nvidia = "https://integrate.api.nvidia.com/v1"
+    monkeypatch.setattr(settings, "openrouter_base_url", nvidia)
+    monkeypatch.setattr(settings, "openrouter_model", "deepseek-ai/deepseek-v4.1-flash")
+    with respx.mock(base_url=nvidia) as router:
+        route = router.post("/chat/completions").mock(return_value=chat_reply(model_proposal(committed_rulebook)))
+        rb = draft_rulebook(metadata_for(old_sample))
+    body = json.loads(route.calls.last.request.content)
+    assert "provider" not in body
+    assert body["model"] == "deepseek-ai/deepseek-v4.1-flash"
+    assert body["response_format"] == {"type": "json_object"}
+    validate_rulebook(rb)
 
 
 def test_we_own_the_envelope_the_model_cannot_approve_itself(real_mode, old_sample, committed_rulebook):

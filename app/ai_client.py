@@ -15,6 +15,7 @@ import copy
 import json
 import re
 from collections import Counter
+from urllib.parse import urlparse
 
 import httpx
 
@@ -186,6 +187,10 @@ def _call_model(user_message: str) -> str:
         "messages": [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user_message}],
         "response_format": {"type": "json_object"},
     }
+    if "openrouter" in (urlparse(settings.openrouter_base_url).hostname or ""):
+        # OpenRouter-only: never route to a provider that ignores JSON mode. Other services
+        # (NVIDIA, Groq, ...) may reject unknown fields, so it is not sent to them.
+        payload["provider"] = {"require_parameters": True}
     try:
         r = httpx.post(url, json=payload, headers={"Authorization": f"Bearer {settings.openrouter_api_key}"},
                        timeout=settings.ai_timeout_s)
