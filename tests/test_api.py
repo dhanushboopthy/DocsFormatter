@@ -4,7 +4,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from builders import doc, p
+from builders import doc, p, png
 from fastapi.testclient import TestClient
 from lxml import etree
 
@@ -197,6 +197,64 @@ def test_unknown_layout_gets_a_draft_to_preview_not_a_download(client, make_docx
     assert body["state"] == "PREVIEW_PENDING"
     assert body["rulebook"]["status"] == "draft"
     assert body["downloads"] == {"docx": None, "pdf": None}
+
+
+# ---- watermark choice ----------------------------------------------------------------------------
+
+def post_watermark(client, path, watermark, picture=None, picture_name="mark.png"):
+    with open(path, "rb") as f:
+        files = {"file": (Path(path).name, f, DOCX)}
+        if picture is not None:
+            files["watermark_image"] = (picture_name, picture, "image/png")
+        return client.post(
+            "/api/jobs", files=files,
+            data={"level": "D", "subject": "ELA", "week": "1", "watermark": watermark},
+        )
+
+
+def download_parts(client, body, tmp_path):
+    from app.docx_parts import read_parts
+
+    f = tmp_path / "dl.docx"
+    f.write_bytes(client.get(body["downloads"]["docx"]).content)
+    return read_parts(f)
+
+
+def test_own_watermark_image_is_used_on_every_page(client, old_sample, tmp_path):
+    picture = png(120, 60)
+    r = post_watermark(client, old_sample, "custom", picture)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["state"] == "OUTPUT_VALIDATED" and body["watermark"] == "custom"
+    assert download_parts(client, body, tmp_path)["word/media/watermark_custom.png"] == picture
+
+
+def test_no_watermark_converts_without_one(client, old_sample, tmp_path):
+    from app.watermark import find_watermarks
+
+    body = post_watermark(client, old_sample, "none").json()
+    assert body["state"] == "OUTPUT_VALIDATED" and body["watermark"] == "none"
+    parts = download_parts(client, body, tmp_path)
+    assert not find_watermarks(etree.fromstring(parts["word/header2.xml"]))
+
+
+@pytest.mark.parametrize("watermark, picture, message", [
+    ("custom", None, "choose a watermark image"),
+    ("custom", b"GIF89a not a png", "PNG or JPEG"),
+    ("sparkles", None, "Watermark must be"),
+])
+def test_bad_watermark_choices_are_rejected_without_a_job(client, old_sample, watermark, picture, message):
+    r = post_watermark(client, old_sample, watermark, picture)
+    assert r.status_code == 422 and message in r.text
+    assert job_dirs(client) == []
+
+
+def test_too_large_watermark_image_is_rejected(client, old_sample, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "max_watermark_mb", 0)
+    r = post_watermark(client, old_sample, "custom", png(4, 4))
+    assert r.status_code == 422 and "at most 0 MB" in r.text
 
 
 # ---- with LibreOffice (pytest -m libreoffice; cannot run inside the sandbox) -------------------

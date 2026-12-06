@@ -66,12 +66,19 @@ def _metadata(job: Job) -> dict:
     return build_metadata(blocks, build_fingerprint(blocks))
 
 
+def _form_values(job: Job) -> FormValues:
+    """The form as the transform needs it; an uploaded watermark picture is read from the job directory."""
+    form = dict(job.form)
+    picture = form.pop("watermark_file", None)
+    return FormValues(**form, watermark_image=(job.dir / picture).read_bytes() if picture else None)
+
+
 def _convert(job: Job, rulebook: dict) -> None:
     """Transform the saved upload with `rulebook`, validate the result, set the job state."""
     input_path, output = _input_path(job), job.dir / "output.docx"
     (job.dir / "output.pdf").unlink(missing_ok=True)
     try:
-        result = transform(input_path, rulebook, FormValues(**job.form), settings.skin_path, output)
+        result = transform(input_path, rulebook, _form_values(job), settings.skin_path, output)
         _set(job, State.TRANSFORMED)
         out_report = validate_output(
             input_path, output, result.applied_edits, rulebook, job.form, job.dir / "work",

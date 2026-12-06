@@ -13,8 +13,9 @@ import time
 from pathlib import Path
 
 import pytest
+from builders import png
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT =Path(__file__).resolve().parent.parent
 BROWSERS = ROOT / ".browsers"
 os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(BROWSERS))
 
@@ -195,6 +196,33 @@ def test_convert_with_the_details_closed_and_no_week_opens_them(page, tmp_path):
     expect(page.locator("input[name=week]")).to_be_focused()
     expect(page.locator("#upload-status")).to_contain_text("week")
     expect(page.locator("#step-output")).to_be_hidden()
+
+
+def test_own_watermark_asks_for_a_picture_and_then_uses_it(page, old_sample, tmp_path):
+    page.set_input_files("input[name=file]", str(old_sample))
+    page.click("#details-toggle")
+    expect(page.locator("#watermark")).to_have_value("default")
+    expect(page.locator("#watermark-image-field")).to_be_hidden()
+    page.select_option("#watermark", "custom")
+    expect(page.locator("#watermark-image-field")).to_be_visible()
+    page.click(CONVERT)
+    expect(page.locator("#watermark-image")).to_be_focused()
+    expect(page.locator("#upload-status")).to_contain_text("watermark image")
+
+    picture = tmp_path / "mark.png"
+    picture.write_bytes(png(60, 30))
+    page.set_input_files("#watermark-image", str(picture))
+    page.click(CONVERT)
+    expect(page.locator("#step-output")).to_be_visible()
+    expect(page.locator("#validation")).to_contain_text("watermark are present")
+
+
+def test_no_watermark_is_named_in_the_result(page, old_sample):
+    page.set_input_files("input[name=file]", str(old_sample))
+    page.click("#details-toggle")
+    page.select_option("#watermark", "none")
+    page.click(CONVERT)
+    expect(page.locator("#validation")).to_contain_text("no watermark, as chosen")
 
 
 def test_a_file_that_is_not_docx_is_named_and_gets_no_toggle(page, tmp_path):

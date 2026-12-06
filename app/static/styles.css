@@ -54,6 +54,7 @@ input[type="file"]::file-selector-button {
 }
 input[type="file"]::file-selector-button:hover { background: var(--blue-dark); }
 .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin: 1rem 0 1.1rem; }
+.row .span-2 { grid-column: span 2; }
 select, input[type="number"], input[type="text"] {
   display: block; width: 100%; margin-top: .35rem; padding: .55rem .7rem;
   border: 1px solid #c5d2e0; border-radius: 8px; background: #fff; font: inherit; color: var(--ink);
@@ -137,6 +138,7 @@ button:disabled { cursor: progress; opacity: .55; }
 
 @media (max-width: 640px) {
   .row { grid-template-columns: 1fr; }
+  .row .span-2 { grid-column: auto; }
   section { padding: 1rem 1rem 1.25rem; }
   #chat-form { flex-direction: column; }
   #chat-log li { max-width: 100%; }
