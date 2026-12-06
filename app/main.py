@@ -18,6 +18,8 @@ from app import pipeline, subjects, weeks
 from app.ai_client import AiError
 from app.config import settings
 from app.jobs import Job, State, create_job, delete_job, load_job, save_job
+from app.watermark import MODES as WATERMARK_MODES
+from app.watermark import ImageInfo, image_info
 
 app = FastAPI(title="ELA Packet Formatter", version="0.1.0")
 
@@ -51,6 +53,7 @@ def _job_response(job: Job) -> dict:
         ),
         "preview": f"{base}/preview" if job.state is State.PREVIEW_PENDING else None,
         "chat": job.chat,
+        "watermark": job.form.get("watermark", "default"),
         "downloads": {
             "docx": f"{base}/output.docx" if servable and (job.dir / "output.docx").exists() else None,
             "pdf": f"{base}/output.pdf" if servable and (job.dir / "output.pdf").exists() else None,
@@ -67,6 +70,21 @@ def _form_errors(level: str, subject_error: str | None, week: str) -> list[str]:
     if not (week.isdigit() and settings.week_min <= int(week) <= settings.week_max):
         errors.append(f"Week must be a number from {settings.week_min} to {settings.week_max}.")
     return errors
+
+
+def _read_watermark(upload: UploadFile | None) -> tuple[bytes, ImageInfo | None, str | None]:
+    """The uploaded watermark picture and its type, or an error message for a missing, too large or
+    unreadable one."""
+    limit = settings.max_watermark_mb * 1024 * 1024
+    data = upload.file.read(limit + 1) if upload is not None else b""
+    if not data:
+        return data, None, "Please choose a watermark image, or pick another watermark option."
+    if len(data) > limit:
+        return data, None, f"The watermark image must be at most {settings.max_watermark_mb} MB."
+    try:
+        return data, image_info(data), None
+    except ValueError as e:
+        return data, None, str(e)
 
 
 @app.get("/healthz")
@@ -91,14 +109,26 @@ def create_job_route(
     level: str = Form(...),
     subject: str = Form(...),
     week: str = Form(...),
+    watermark: str = Form("default"),
+    watermark_image: UploadFile | None = File(None),
 ) -> dict:
     subject, subject_error = subjects.clean(subject)
     errors = _form_errors(level, subject_error, week)
+    picture, picture_info = None, None
+    if watermark not in WATERMARK_MODES:
+        errors.append("Watermark must be the default, your own image, or none.")
+    elif watermark == "custom":
+        picture, picture_info, error = _read_watermark(watermark_image)
+        if error:
+            errors.append(error)
     if errors:
         raise HTTPException(status_code=422, detail=errors)
 
     job = create_job(settings.jobs_dir)
-    job.form = {"level": level, "subject": subject, "week": int(week)}
+    job.form = {"level": level, "subject": subject, "week": int(week), "watermark": watermark}
+    if picture_info:
+        job.form["watermark_file"] = f"watermark.{picture_info.ext}"
+        (job.dir / job.form["watermark_file"]).write_bytes(picture)
     job.file_name = Path(file.filename or "").name or None  # only the name, never a client path
     save_job(job)
     input_path = job.dir / ("input" + Path(file.filename or "").suffix.lower())

@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     ai_timeout_s: float = 60.0
 
     max_upload_mb: int = 25
+    max_watermark_mb: int = 5
     max_uncompressed_mb: int = 200
     max_zip_entries: int = 500
     lo_timeout_s: int = 60

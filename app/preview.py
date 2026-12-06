@@ -23,10 +23,15 @@ ROLE_LABELS = {
     "page_break": "Page break",
 }
 COUNTED = {"numbered_item", "plain_text"}  # repeatable roles: the label shows how many
+WATERMARK_BANDS = {
+    "default": "Watermark on every page",
+    "custom": "Your watermark image on every page",
+    "none": "No watermark",
+}
 
 # Every phrase the page can show besides role labels, form values and numbers.
 UI_PHRASES = [
-    "Structure preview: no document text is shown", "Rulebook", "Header", "Footer", "Watermark on every page",
+    "Structure preview: no document text is shown", "Rulebook", "Header", "Footer", *WATERMARK_BANDS.values(),
     "Page number", "Repeating group", "style", "keep with next", "columns", "drop label", "renumber",
     "collapse blanks", "to", "page break before", "Level", "Week",
 ]
@@ -97,7 +102,7 @@ def render_preview_html(rulebook: dict, metadata: dict, form: dict) -> str:
         f'<div class="note">Structure preview: no document text is shown. '
         f"Rulebook v{int(rulebook['version'])} ({html.escape(str(rulebook['status']))})</div>"
         f'<div class="band">Header · Level {html.escape(str(form["level"]))} · {html.escape(subject)}</div>'
-        '<div class="band wm">Watermark on every page</div>'
+        f'<div class="band wm">{WATERMARK_BANDS.get(form.get("watermark"), WATERMARK_BANDS["default"])}</div>'
         + "".join(boxes)
         + f'<div class="band">Footer · Week {int(form["week"])} · Page number</div>'
         "</div></body></html>"

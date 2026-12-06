@@ -63,7 +63,8 @@ function renderChat() {
 function renderOutput() {
   const report = job.report || {};
   const items = [];
-  if (report.ok) items.push(["All checks passed: the file is valid, nothing was lost, and the header, footer and watermark are present.", "ok"]);
+  const parts = job.watermark === "none" ? "header and footer are present (no watermark, as chosen)" : "header, footer and watermark are present";
+  if (report.ok) items.push([`All checks passed: the file is valid, nothing was lost, and the ${parts}.`, "ok"]);
   (report.errors || []).forEach((e) => items.push([e, "err"]));
   if (report.old_pages) {
     items.push([`Pages: ${report.old_pages} to ${report.new_pages} (${Math.round(report.page_reduction * 100)}% fewer, approximate).`, "info"]);
@@ -115,24 +116,28 @@ $("upload-form").addEventListener("submit", async (e) => {
   const form = e.target;
   if (!form.file.files.length) { setStatus("Please choose a .docx file.", true); return; }
   // Convert sits beside the folded details, so an empty field may not have been seen yet.
+  const customMark = form.watermark.value === "custom";
   const missing = [
-    [form.subject, "Please enter the subject in Packet details."],
-    [form.week, "Please enter the week (1 to 52) in Packet details."],
-  ].find(([field]) => !field.value.trim());
+    [form.subject, "Please enter the subject in Packet details.", !form.subject.value.trim()],
+    [form.week, "Please enter the week (1 to 52) in Packet details.", !form.week.value.trim()],
+    [form.watermark_image, "Please choose a watermark image in Packet details.", customMark && !form.watermark_image.files.length],
+  ].find(([, , empty]) => empty);
   if (missing) {
     setDetailsOpen(true);
     missing[0].focus();
     setStatus(missing[1], true);
     return;
   }
+  const body = new FormData(form);
+  if (!customMark) body.delete("watermark_image");  // a picture is only sent when it is used
   justSaved = false;
   ["step-preview", "step-chat", "step-output", "retry"].forEach((id) => show(id, false));
   setStatus("Uploading and checking... this can take a moment.");
-  await run(() => api("/api/jobs", { method: "POST", body: new FormData(form) }), (m) => setStatus(m, true));
+  await run(() => api("/api/jobs", { method: "POST", body }), (m) => setStatus(m, true));
   loadOptions();  // a subject that just converted is suggested from now on
 });
 
-// Packet details (level, subject, week) and Convert stay folded away until a file is chosen
+// Packet details (level, subject, week, watermark) and Convert stay folded away until a file is chosen
 // and the user opens them with the toggle.
 function setDetailsOpen(open) {
   $("details-toggle").setAttribute("aria-expanded", String(open));
@@ -162,6 +167,14 @@ async function suggestWeek(file) {
 
 $("upload-form").file.addEventListener("change", syncFile);
 window.addEventListener("pageshow", syncFile);
+
+// The image picker only shows for "My own image"; on load too, as browsers keep the choice on reload.
+function syncWatermark() {
+  show("watermark-image-field", $("watermark").value === "custom");
+}
+
+$("watermark").addEventListener("change", syncWatermark);
+window.addEventListener("pageshow", syncWatermark);
 
 $("details-toggle").addEventListener("click", () => {
   setDetailsOpen($("details-toggle").getAttribute("aria-expanded") !== "true");
@@ -208,3 +221,4 @@ async function loadOptions() {
 
 loadOptions();
 syncFile();
+syncWatermark();

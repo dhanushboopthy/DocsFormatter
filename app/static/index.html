@@ -41,6 +41,18 @@
               <input type="number" name="week" min="1" max="52" placeholder="1 to 52">
             </label>
           </div>
+          <div class="row">
+            <label>Watermark
+              <select name="watermark" id="watermark">
+                <option value="default">MATRIX SQUARE (default)</option>
+                <option value="custom">My own image</option>
+                <option value="none">No watermark</option>
+              </select>
+            </label>
+            <label id="watermark-image-field" class="span-2" hidden>Watermark image (PNG or JPEG, up to 5 MB)
+              <input type="file" name="watermark_image" id="watermark-image" accept="image/png,image/jpeg">
+            </label>
+          </div>
         </div>
       </form>
       <p id="upload-status" role="status"></p>

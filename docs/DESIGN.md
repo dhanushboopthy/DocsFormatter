@@ -259,7 +259,7 @@ See [RULEBOOK_SPEC.md](RULEBOOK_SPEC.md).
 
 | Method and path | Purpose |
 |---|---|
-| `POST /api/jobs` | Multipart: file, level, subject, week. Runs validation and fingerprint. Returns `job_id`, state, and either `rulebook_id` (hit) or a drafted rulebook (miss) |
+| `POST /api/jobs` | Multipart: file, level, subject, week, and optionally watermark (`default`, `custom` or `none`) with watermark_image (PNG/JPEG, for `custom`). Runs validation and fingerprint. Returns `job_id`, state, and either `rulebook_id` (hit) or a drafted rulebook (miss) |
 | `GET /api/jobs/{id}` | State, validation messages, warnings |
 | `POST /api/jobs/{id}/retry` | Try the AI draft again after it failed (the upload is kept) |
 | `GET /api/jobs/{id}/preview` | Placeholder preview HTML for a drafted rulebook |

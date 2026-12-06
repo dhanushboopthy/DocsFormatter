@@ -20,6 +20,7 @@ from pathlib import Path
 from app.config import settings
 from app.docx_parts import NS, R_NS, W_NS, DocxError, open_package
 from app.edits import DEFAULT_COLLAPSE, apply_edits
+from app.watermark import find_watermarks
 
 W = "{%s}" % W_NS
 _CT = "{http://schemas.openxmlformats.org/package/2006/content-types}"
@@ -136,6 +137,12 @@ def check_header_footer(docx: Path, form: dict) -> list[str]:
         errs.append(f"the footer should show 'Week {form['week']}' exactly once (found {weeks})")
     if header.find(".//w:drawing", NS) is None and header.find(".//w:pict", NS) is None:
         errs.append("the default header has no watermark or logo images")
+    marks = find_watermarks(header)
+    if form.get("watermark", "default") == "none":
+        if marks:
+            errs.append("the default header still has a watermark, but no watermark was chosen")
+    elif not marks:
+        errs.append("the default header has no watermark")
     return errs
 
 

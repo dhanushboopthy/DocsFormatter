@@ -5,6 +5,7 @@ Template-package approach (docs/DESIGN.md section 5.2):
     from the skin;
   - replace Level / Subject / Week at PARAGRAPH level (Word splits text across runs) in the
     default header and footer only;
+  - keep, swap or remove the headers' watermark picture as chosen on the form (app/watermark.py);
   - generate a new word/document.xml from the input content + rulebook rules;
   - keep the skin's sectPr (header/footer references) untouched;
   - do not carry over the input's parts (so its embedded fonts are not carried either).
@@ -26,6 +27,7 @@ from app.docx_parts import NS, W_NS, open_package, read_parts, write_package
 from app.edits import blanks_span, label_span, number_span
 from app.fingerprint import extract_blocks
 from app.rulebook_schema import ALLOWED_EDIT_OPS
+from app.watermark import apply_watermark
 
 W = "{%s}" % W_NS
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
@@ -40,6 +42,8 @@ class FormValues:
     level: str    # K, A, B, C or D
     subject: str  # as typed on the form (checked by app.subjects.clean); shown in the header as is
     week: int
+    watermark: str = "default"           # default, custom or none (see app.watermark)
+    watermark_image: bytes | None = None  # the uploaded picture when watermark is "custom"
 
 
 @dataclass
@@ -322,6 +326,7 @@ def build_body(input_docx: Path, rulebook: dict, skin_parts: dict[str, bytes]) -
 
 def transform(input_docx: Path, rulebook: dict, form: FormValues, skin: Path, dest: Path) -> TransformResult:
     parts = apply_header_footer(read_parts(skin), form)
+    parts = apply_watermark(parts, form.watermark, form.watermark_image)
     body = build_body(input_docx, rulebook, parts)
     parts["word/document.xml"] = body.document_xml
     write_package(parts, dest)

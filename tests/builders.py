@@ -1,6 +1,26 @@
-"""Tiny builders for synthetic Word bodies used by several test files."""
+"""Tiny builders for synthetic Word bodies (and watermark pictures) used by several test files."""
+
+import struct
+import zlib
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+
+
+def png(width: int, height: int, rgba=(30, 60, 200, 255)) -> bytes:
+    """A real, single-colour PNG."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    rows = b"".join(b"\x00" + bytes(rgba) * width for _ in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def jpeg_header(width: int, height: int) -> bytes:
+    """The start of a JPEG (APP0, then a baseline start-of-frame): enough to read its size."""
+    app0 = b"\xff\xe0" + struct.pack(">H", 16) + b"JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+    sof = b"\xff\xc0" + struct.pack(">HBHHB", 17, 8, height, width, 3) + b"\x01\x22\x00\x02\x11\x01\x03\x11\x01"
+    return b"\xff\xd8" + app0 + sof
 
 
 def run(text="", bold=False, sz=None, rpr_extra="", page_break=False, drawing=False) -> str:

@@ -4,7 +4,7 @@ import copy
 import shutil
 
 import pytest
-from builders import doc, p, tbl
+from builders import doc, p, png, tbl
 from lxml import etree
 
 from app.docx_parts import NS, W_NS, read_parts, write_package
@@ -172,6 +172,19 @@ def test_missing_watermark_images_are_reported(real_output, tmp_path):
 
     bad = rewrite(real_output[0], tmp_path / "bad.docx", "word/header2.xml", strip_images)
     assert any("watermark" in e.lower() for e in check_header_footer(bad, FORM))
+
+
+def test_a_watermark_left_in_when_none_was_chosen_is_reported(real_output):
+    errs = check_header_footer(real_output[0], {**FORM, "watermark": "none"})
+    assert any("no watermark was chosen" in e for e in errs)
+
+
+@pytest.mark.parametrize("watermark", ["none", "custom"])
+def test_watermark_choices_pass_the_header_check(old_sample, skin_path, committed_rulebook, tmp_path, watermark):
+    out = tmp_path / "out.docx"
+    form = FormValues("B", "ELA", 7, watermark, png(30, 30) if watermark == "custom" else None)
+    transform(old_sample, committed_rulebook, form, skin_path, out)
+    assert check_header_footer(out, {**FORM, "watermark": watermark}) == []
 
 
 # ---- tables ------------------------------------------------------------------------------------
