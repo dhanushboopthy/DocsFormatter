@@ -8,8 +8,8 @@ Template-package approach (docs/DESIGN.md section 5.2):
   - keep, swap or remove the headers' watermark picture as chosen on the form (app/watermark.py);
   - generate a new word/document.xml from the input content + rulebook rules;
   - keep the skin's sectPr (header/footer references) untouched;
-  - of the input's parts, carry over only its lists (app/numbering.py) and pictures (app/pictures.py), so
-    its embedded fonts are not carried.
+  - of the input's parts, carry over only its lists (app/numbering.py), pictures (app/pictures.py), web
+    addresses (app/links.py) and notes (app/notes.py), so its embedded fonts are not carried.
 
 Quick-POC scope: ops supported are set_paragraph_style, keep_with_next, side_by_side, drop_label,
 renumber (scheme "1)") and collapse_repeated_blanks. Other ops are skipped and reported.
@@ -28,10 +28,14 @@ from lxml import etree
 from app.docx_parts import NS, W_NS, open_package, read_parts, whole, write_package
 from app.edits import blanks_span, label_span, number_span
 from app.fingerprint import extract_blocks
+from app.links import carry as carry_links
+from app.notes import Carrier as NoteCarrier
+from app.notes import Notes
 from app.numbering import PART as NUMBERING_PART
 from app.numbering import Carrier, Numbering
 from app.pictures import Carrier as PictureCarrier
 from app.pictures import Pictures
+from app.relationships import DOCUMENT, Relations, read
 from app.rulebook_schema import ALLOWED_EDIT_OPS
 from app.styles import PARAGRAPH_ORDER, TABLE_ORDER, Styles, copy_onto, put
 from app.watermark import apply_watermark
@@ -44,7 +48,7 @@ MIN_MARGIN = 720  # half an inch: a table may stick out this far to the left wit
 # Run formatting that fights the skin's styles; bold / italic / underline are kept.
 _STRIP_RUN_FORMAT = {"rFonts", "sz", "szCs", "color", "shd", "highlight", "lang", "kern", "position"}
 _SYMBOL_FONT = re.compile(r"dings|^symbol$|^marlett$|^mt extra$", re.I)
-_BETWEEN_BLANKS = {"sym", "oMath", "drawing", "pict", "object", "br", "cr"}
+_BETWEEN_BLANKS = {"sym", "oMath", "drawing", "pict", "object", "br", "cr", "footnoteReference", "endnoteReference"}
 # What a run can have from a style that says something, besides a symbol font. Hidden text must stay hidden.
 _SAYS_SOMETHING = ("w:b", "w:i", "w:u", "w:strike", "w:dstrike", "w:vertAlign", "w:vanish")
 _TRACKED_MARKS =("ins", "del", "moveFrom", "moveTo")  # the end of a paragraph was added, deleted or moved
@@ -65,7 +69,7 @@ class BodyResult:
     numbering_xml: bytes      # the skin's lists and the packet's
     applied_edits: list[str]  # allowed-edit ops that really changed content (used by validate_out)
     skipped_ops: list[str]    # ids of rules whose op is not supported yet
-    picture_parts: dict[str, bytes]  # the packet's pictures, and the skin's parts that list them
+    other_parts: dict[str, bytes]  # the packet's pictures and notes, and the skin's parts that list them
     notes: list[str]          # what a person should look at in the result
 
 
@@ -443,7 +447,13 @@ def build_body(input_docx: Path, rulebook: dict, skin_parts: dict[str, bytes]) -
     try:
         old_body, numbering = pkg.xml("word/document.xml").find("w:body", NS), Numbering.read(pkg)
         old_styles = Styles.read(pkg)
-        pictures = PictureCarrier(Pictures(pkg), skin_parts)
+        parts = dict(skin_parts)
+        relations = Relations(parts, DOCUMENT)
+        carry_links(old_body, read(pkg, DOCUMENT), relations)
+        notes = NoteCarrier(Notes(pkg), parts, relations)
+        notes.carry(old_body)
+        relations.save()
+        pictures = PictureCarrier(Pictures(pkg), parts)
         pictures.carry(old_body)
     finally:
         pkg.close()
@@ -455,6 +465,7 @@ def build_body(input_docx: Path, rulebook: dict, skin_parts: dict[str, bytes]) -
         if child is not sect:
             skin_body.remove(child)
     width, height = _set_margins(sect, rulebook)
+    notes.count_as_before(old_body, sect)
 
     styles =etree.fromstring(skin_parts["word/styles.xml"])
     ctx = _Ctx(
@@ -492,13 +503,21 @@ def build_body(input_docx: Path, rulebook: dict, skin_parts: dict[str, bytes]) -
             sect.addprevious(_gap())  # Word shows two tables without anything between them as one
         sect.addprevious(el)
 
+    note_styles = {s.find("w:name", NS).get(W + "val"): s.get(W + "styleId") for s in styles.findall("w:style[w:name]", NS)}
+    for kind, note in notes.notes:
+        for p in note.findall("w:p", NS):
+            _keep_from_styles(p, None, ctx)  # the skin's style for notes is not a heading: bold words stay bold
+            _clean_paragraph(p, note_styles.get(f"{kind} text"), False, ctx)
+    notes.save()
+
     xml = etree.tostring(skin_root, xml_declaration=True, encoding="UTF-8", standalone=True)
     applied = sorted(ctx.applied & set(ALLOWED_EDIT_OPS))
-    notes = pictures.notes()
+    remarks = pictures.notes()
     if narrowed:
-        notes.append(("1 table was" if narrowed == 1 else f"{narrowed} tables were") + " wider than the page, and made narrower to fit.")
+        remarks.append(("1 table was" if narrowed == 1 else f"{narrowed} tables were") + " wider than the page, and made narrower to fit.")
     return BodyResult(document_xml=xml, numbering_xml=ctx.carrier.xml(), applied_edits=applied, skipped_ops=ctx.skipped,
-                      picture_parts=pictures.parts(), notes=notes)
+                      other_parts={n: data for n, data in parts.items() if data is not skin_parts.get(n)} | pictures.parts(),
+                      notes=remarks)
 
 
 def transform(input_docx: Path, rulebook: dict, form: FormValues, skin: Path, dest: Path) -> TransformResult:
@@ -507,6 +526,6 @@ def transform(input_docx: Path, rulebook: dict, form: FormValues, skin: Path, de
     body = build_body(input_docx, rulebook, parts)
     parts["word/document.xml"] = body.document_xml
     parts[NUMBERING_PART] = body.numbering_xml
-    parts.update(body.picture_parts)
+    parts.update(body.other_parts)
     write_package(parts, dest)
     return TransformResult(output_path=dest, applied_edits=body.applied_edits, skipped_ops=body.skipped_ops, notes=body.notes)

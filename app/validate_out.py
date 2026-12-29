@@ -21,11 +21,12 @@ from pathlib import Path
 
 from lxml import etree
 
-from app import pictures
+from app import links, notes, pictures
 from app.config import settings
 from app.docx_parts import NS, R_NS, W_NS, DocxError, open_package
 from app.edits import DEFAULT_COLLAPSE, apply_edits
 from app.numbering import signature
+from app.relationships import DOCUMENT, read
 from app.watermark import find_watermarks
 
 W = "{%s}" % W_NS
@@ -235,6 +236,28 @@ def check_pictures(input_docx: Path, output_docx: Path) -> list[str]:
     return []
 
 
+def _links(docx: Path) -> list[tuple[str | None, str | None]]:
+    pkg = open_package(docx)
+    try:
+        return links.signature(pkg.xml(DOCUMENT).find("w:body", NS), read(pkg, DOCUMENT))
+    finally:
+        pkg.close()
+
+
+def check_links(input_docx: Path, output_docx: Path) -> list[str]:
+    """Every link is there, in the same order, and leads to the same address."""
+    if _links(input_docx) != _links(output_docx):
+        return ["the links of the output do not lead to the same addresses as in the original"]
+    return []
+
+
+def check_notes(input_docx: Path, output_docx: Path) -> list[str]:
+    """Every footnote and endnote is there, in the same order and with the same text."""
+    if notes.signature(input_docx) != notes.signature(output_docx):
+        return ["the footnotes or endnotes of the output are not the same as in the original"]
+    return []
+
+
 def missing_old_text(input_docx: Path, output_docx: Path, applied_edits: list[str], rulebook: dict) -> list[str]:
     """Old paragraphs/cells that are neither in the output verbatim nor explained by a declared edit.
     Each output line can account for one Old line. For the reading order see check_order."""
@@ -356,6 +379,10 @@ def validate_output(input_docx: Path, output_docx: Path, applied_edits: list[str
                 report.changes = changed_lines(input_docx, output_docx)
         report.add("Automatic numbers and bullets are the same", check_lists(input_docx, output_docx))
         report.add("Pictures are the same and in the same order", check_pictures(input_docx, output_docx))
+        report.add("Links lead to the same addresses", check_links(input_docx, output_docx),
+                   f"Links in the original: {len(_links(input_docx))}")
+        report.add("Footnotes and endnotes are the same", check_notes(input_docx, output_docx),
+                   f"Notes in the original: {len(notes.signature(input_docx))}")
     if not report.errors and with_pages:
         _add_pages(report, input_docx, output_docx, work_dir)
     report.ok = not report.errors

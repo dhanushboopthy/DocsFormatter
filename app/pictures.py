@@ -98,6 +98,7 @@ class Carrier:
 
     def __init__(self, source: Pictures, skin_parts: dict[str, bytes]):
         self._source, self._skin = source, skin_parts
+        self._taken = {r.get("Id") for r in etree.fromstring(skin_parts[RELS])}
         self._ids: dict[str, str] = {}
         self._media: dict[str, tuple[str, bytes]] = {}  # new part -> kind, content
         self.shrunk = self.moved = self.shapes = 0
@@ -126,11 +127,11 @@ class Carrier:
 
     def _use(self, part: str) -> str:
         if part not in self._ids:
-            taken = {r.get("Id") for r in etree.fromstring(self._skin[RELS])}
             kind, n = self._source.kind(part), len(self._ids) + 1
-            while f"rIdPacket{n}" in {*taken, *self._ids.values()} or f"word/media/packet{n}.{KINDS[kind]}" in self._skin:
+            while f"rIdPacket{n}" in self._taken or f"word/media/packet{n}.{KINDS[kind]}" in self._skin:
                 n += 1
             self._ids[part] = f"rIdPacket{n}"
+            self._taken.add(f"rIdPacket{n}")
             self._media[f"word/media/packet{n}.{KINDS[kind]}"] = kind, self._source.read(part)
         return self._ids[part]
 

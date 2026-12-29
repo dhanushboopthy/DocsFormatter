@@ -2,7 +2,7 @@
 
 What happens to each thing a packet can contain. Nothing is dropped without a word: it is kept, changed on purpose,
 or the packet is refused with a message that names it. Tests: `tests/test_content_loss.py`,
-`tests/test_numbering.py`, `tests/test_pictures.py`, `tests/test_hidden_loss.py`.
+`tests/test_numbering.py`, `tests/test_pictures.py`, `tests/test_links_notes.py`, `tests/test_hidden_loss.py`.
 
 ## Kept
 | Feature | Note |
@@ -16,6 +16,8 @@ or the packet is refused with a message that names it. Tests: `tests/test_conten
 | Lines to write on: underscores, underlined spaces or tabs, tab leaders, borders | Also when they come from a style |
 | Formulas, checkbox symbols | Also symbols typed in a symbol font, such as Wingdings |
 | Pictures, also in tables and groups | The same file, compared on each result. For changes in size and place see below |
+| Links to web and email addresses, also on pictures and in notes | The same address, compared on each result. The address is copied, never opened |
+| Footnotes and endnotes, with their links and lists | Compared on each result. They get the template's look for notes, and keep their kind of number (1, 2, 3 or a, b, c) and where it starts |
 | Text boxes, shapes drawn in Word | Not moved: one that floats over empty lines can end up on top of text, as those lines are removed. The result says how many to check |
 | Tracked changes | Stay tracked |
 
@@ -40,8 +42,10 @@ or the packet is refused with a message that names it. Tests: `tests/test_conten
 | Charts, embedded files | The file they point to does not move into the result |
 | Pictures that are only linked, or not PNG, JPEG, GIF, BMP, TIFF, EMF or WMF | They are not in the packet, or Word may not show them |
 | Floating pictures in the format of Word 2007 and before | They could end up on top of the text |
-| Web links, also on a picture, links and references inside the document, tables of contents | The address or the target does not move |
-| Footnotes, endnotes, comments | Stored outside the text |
+| Links and references to a place inside the document, tables of contents | The place they point to is not kept |
+| Links to a file or anything else that is not a web or email address | They only work on the author's computer, or are unsafe |
+| Footnotes and endnotes with a table, picture or other item in them, or whose numbering changes halfway | Only text, links and lists move into the template's notes, and the result is one section |
+| Comments | Stored outside the text |
 | A header or footer with words or a logo | The template's header and footer are used. The client must say which one counts |
 | Landscape pages, text in columns, line numbers in the margin | The template's page setup is used |
 | Lists that count in a way of their own, such as 001, 002, 003 | Only newer versions of Word know them |

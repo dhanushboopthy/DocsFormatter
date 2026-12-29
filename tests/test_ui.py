@@ -238,7 +238,7 @@ def test_a_packet_with_something_that_cannot_be_kept_says_what(page, make_docx):
     body = ('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Word</w:t>'
             '</w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p></w:body></w:document>')
     upload(page, make_docx("note.docx", parts={"word/document.xml": body}))
-    expect(page.locator("#upload-status")).to_contain_text("1 footnote or endnote, which the app cannot keep yet")
+    expect(page.locator("#upload-status")).to_contain_text("1 footnote or endnote that is not in the file, which the app cannot keep yet")
     expect(page.locator("#packet-list li")).to_have_count(0)
 
 

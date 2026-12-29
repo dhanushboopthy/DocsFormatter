@@ -219,7 +219,7 @@ def test_a_floating_picture_stays_inside_the_text(pictures):
     (p(inline()), rel("rId9", "image", "media/a.webp"), "1 picture that is not in the file or is of an unknown kind"),
     (p(old_style("position:absolute;margin-left:9pt;width:90pt;height:45pt")), RELS, "1 floating picture in an old format"),
     (p(inline().replace('name="x"/>', 'name="x"><a:hlinkClick r:id="rId7"/></wp:docPr>', 1)),
-     RELS + rel("rId7", "hyperlink", "https://example.com/", True), "1 link"),
+     RELS + rel("rId7", "hyperlink", "file:///example.com/a.docx", True), "1 link that does not lead to a web"),
 ])
 def test_what_cannot_be_kept_is_refused_by_name(body, rels, phrase, packet, convert):  # noqa: F811
     source = packet(body, rels, {**PARTS, "word/media/a.webp": b"RIFF"})

@@ -1,7 +1,7 @@
 """What a packet contains that the conversion cannot keep yet.
 
-The result is built from the skin: the packet's paragraphs, tables, lists and pictures move into it, but not
-the other parts they refer to (link addresses, notes, comments), nor the packet's own page setup and headers.
+The result is built from the skin: the packet's paragraphs, tables, lists, pictures, web links and notes move into
+it, but not what else they refer to (bookmarks, comments, charts), nor the packet's own page setup and headers.
 A packet that has any of these is refused with a list, never converted with something missing. When the
 transform learns to keep one of them, its line goes away here. Table of all features: docs/WORD_FEATURES.md.
 
@@ -15,10 +15,13 @@ from pathlib import Path
 
 from lxml import etree
 
+from app import links
 from app.docx_parts import NS as BASE_NS
 from app.docx_parts import R_NS, W_NS, Package, open_package, target_part
+from app.notes import Notes
 from app.numbering import Numbering
 from app.pictures import PICTURE_TAGS, Pictures, floating_old
+from app.relationships import DOCUMENT, read
 
 W = "{%s}" % W_NS
 NS = {
@@ -28,7 +31,6 @@ NS = {
 }
 A = "{%s}" % NS["a"]
 _PICTURE = ".//a:blip | .//v:imagedata"
-_DRAWING_LINKS = (A + "hlinkClick", A + "hlinkHover", A + "hlinkMouseOver")
 _NOT_A_BLOCK = {"p", "tbl", "sectPr", "bookmarkStart", "bookmarkEnd", "proofErr", "permStart", "permEnd"}
 # Fields that show something from another place in the document, or from another file.
 _REFERENCE_FIELD = re.compile(r"\s*(PAGEREF|REF|NOTEREF|TOC|INCLUDETEXT|LINK|DDE|DDEAUTO)\b", re.I)
@@ -41,12 +43,20 @@ def cannot_keep(docx: Path) -> list[str]:
     try:
         body = pkg.xml("word/document.xml").find("w:body", NS)
         blocks = sum(1 for el in body if isinstance(el.tag, str) and etree.QName(el).localname not in _NOT_A_BLOCK)
+        notes = Notes(pkg)
+        texts = [(body, read(pkg, DOCUMENT)), *((note, notes.rels[kind]) for _, kind, note in notes.used(body) if note is not None)]
+        elsewhere, inside = map(sum, zip(*(links.not_kept(root, rels) for root, rels in texts)))
+        inside += sum(_refers(field) for root, _ in texts for field in _fields(root))
         found = [
             _count(Pictures(pkg).lost(body), "picture that is not in the file or is of an unknown kind",
                    "pictures that are not in the file or are of an unknown kind"),
             _count(floating_old(body), "floating picture in an old format", "floating pictures in an old format"),
-            _count(_links(body), "link"),
-            _count(_number(body, "footnoteReference", "endnoteReference"), "footnote or endnote", "footnotes or endnotes"),
+            _count(elsewhere, "link that does not lead to a web or email address", "links that do not lead to a web or email address"),
+            _count(inside, "link or reference inside the document", "links or references inside the document"),
+            _count(notes.lost(body), "footnote or endnote that is not in the file", "footnotes or endnotes that are not in the file"),
+            _count(notes.odd(body), "footnote or endnote with a table, picture or other item in it",
+                   "footnotes or endnotes with a table, picture or other item in them"),
+            "footnotes or endnotes that are numbered in more than one way" if notes.counts_in_many_ways(body) else None,
             _count(_number(body, "commentReference"), "comment"),
             _count(_number(body, "object"), "embedded object"),
             _count(_other_references(body), "chart or other embedded item", "charts or other embedded items"),
@@ -75,13 +85,8 @@ def _number(body: etree._Element, *names: str) -> int:
     return sum(1 for _ in body.iter(*(W + n for n in names)))
 
 
-def _links(body: etree._Element) -> int:
-    """Web links, and links and references to a place in the document (bookmarks are not kept)."""
-    on_drawings = sum(any(True for _ in d.iter(*_DRAWING_LINKS)) for d in body.iter(W + "drawing"))
-    return _number(body, "hyperlink") + on_drawings + sum(map(_refers, _fields(body)))
-
-
 def _refers(field: str) -> bool:
+    """The field needs something from another place (bookmarks are not kept)."""
     # Only the name counts, not a word in an address. Two simple steps for a link to a place inside the document:
     # one pattern for both would take minutes on a field made to be slow.
     link = field.lstrip()[:9].upper() == "HYPERLINK"
@@ -106,7 +111,7 @@ def _fields(body: etree._Element) -> list[str]:
 
 def _other_references(body: etree._Element) -> int:
     """Anything else that points at another part of the file: charts, diagrams, imported text."""
-    known = {W + "hyperlink", W + "headerReference", W + "footerReference", *_DRAWING_LINKS, *PICTURE_TAGS}
+    known = {W + "headerReference", W + "footerReference", *links.TAGS, *PICTURE_TAGS}
     # Counted already; or a second copy of a picture; or page setup, such as the settings of a printer.
     inside = {W + "object", A + "blip", W + "sectPr"}
     return sum(

@@ -233,7 +233,9 @@ plain-language messages.
 4. **Content rule (D2), `missing_old_text`:** each Old paragraph or table cell must appear in the output
    verbatim, or as a form a *declared* edit can produce (`edits.apply_edits`, all subsets of the applied
    edits). Each output line accounts for one Old line, so deleting one of two identical lines is caught.
-   Failures list the missing text. Reading order is not checked; added text is not flagged.
+   Failures list the missing text. `check_order` then refuses text that is added or in another order.
+   Automatic numbers, pictures, link addresses and notes are each compared with the Old too (`check_lists`,
+   `check_pictures`, `check_links`, `check_notes`).
 5. LibreOffice converts both files to PDF (plain timeout `LO_TIMEOUT_S`; the process group is killed on a
    hang); page counts are read from the PDFs. `CHECK_PAGES=0` skips this step.
 6. Page saving: `1 - new/old` is reported. Below `PAGE_REDUCTION_TARGET` (30%) is a **warning**, labelled

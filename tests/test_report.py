@@ -46,7 +46,7 @@ def test_the_report_lists_the_checks_and_every_changed_line(old_sample):
     assert "ela_prefix_spelling, version 1" in shown and "MATRIX SQUARE" in shown
 
     saved = load_job(settings.jobs_dir, job["id"]).report
-    assert len(saved["checks"]) == 7 and all(c["ok"] for c in saved["checks"])
+    assert len(saved["checks"]) == 9 and all(c["ok"] for c in saved["checks"])
     assert any(c["before"].startswith("Directions:") and not c["after"].startswith("Directions:") for c in saved["changes"])
     assert f"Text changes ({len(saved['changes'])})" in shown
     for change in saved["changes"]:

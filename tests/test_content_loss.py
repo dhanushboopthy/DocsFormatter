@@ -83,11 +83,11 @@ REFUSED = {
     "picture left out": (dict(body=PICTURE * 2, rels=rel("rId9", "image", "media/a.png")), "2 pictures that are not in the file"),
     "chart": (dict(body=p('<w:r><w:drawing><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId9"/></w:drawing></w:r>'),
                    rels=rel("rId9", "chart", "charts/chart1.xml")), "1 chart or other embedded item"),
-    "web link": (dict(body=p(f'<w:hyperlink r:id="rId9">{t("Our site")}</w:hyperlink>'),
-                      rels=rel("rId9", "hyperlink", "https://example.com/", True)), "1 link"),
-    "link inside": (dict(body=p(f'<w:hyperlink w:anchor="x">{t("See part 2")}</w:hyperlink>')), "1 link"),
-    "cross-reference": (dict(body=p('<w:r><w:instrText> PAGEREF part2 \\h </w:instrText></w:r>' + t("3"))), "1 link"),
-    "footnote": (dict(body=p(t("Word") + '<w:r><w:footnoteReference w:id="2"/></w:r>')), "1 footnote or endnote"),
+    "link to a file": (dict(body=p(f'<w:hyperlink r:id="rId9">{t("Answers")}</w:hyperlink>'),
+                            rels=rel("rId9", "hyperlink", "file:///C:/example.com/a.docx", True)), "1 link that does not lead to a web"),
+    "link inside": (dict(body=p(f'<w:hyperlink w:anchor="x">{t("See part 2")}</w:hyperlink>')), "1 link or reference inside the document"),
+    "cross-reference": (dict(body=p('<w:r><w:instrText> PAGEREF part2 \\h </w:instrText></w:r>' + t("3"))), "1 link or reference inside"),
+    "footnote": (dict(body=p(t("Word") + '<w:r><w:footnoteReference w:id="2"/></w:r>')), "1 footnote or endnote that is not in the file"),
     "comment": (dict(body=p(t("Word") + '<w:r><w:commentReference w:id="0"/></w:r>')), "1 comment"),
     "header": (dict(body="", rels=rel("rId9", "header", "header1.xml"), parts={"word/header1.xml": HEADER}, sect=HEADER_REF),
                "its own header or footer"),
@@ -116,7 +116,7 @@ def test_what_cannot_be_kept_is_refused_by_name(name, packet, convert):
 def test_everything_found_is_listed_together(packet, convert):
     note = p(t("Word") + '<w:r><w:footnoteReference w:id="2"/></w:r>')
     link = p(f'<w:hyperlink w:anchor="x">{t("See part 2")}</w:hyperlink>')
-    with pytest.raises(pipeline.InvalidUpload, match="1 link and 1 footnote or endnote"):
+    with pytest.raises(pipeline.InvalidUpload, match="1 link or reference inside the document and 1 footnote or endnote"):
         convert(packet(link + note))
 
 
