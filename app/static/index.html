@@ -4,29 +4,49 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ELA Packet Formatter</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
-  <header class="top">
-    <div class="top-inner">
-      <h1>ELA Packet Formatter</h1>
-      <span class="tagline">Turn a homework packet into the house style</span>
-    </div>
+  <header class="appbar">
+    <img src="/static/icon.svg" alt="" width="24" height="24">
+    <h1>ELA Packet Formatter</h1>
+    <button id="start-over" type="button" class="appbar-action" hidden>New packet</button>
   </header>
 
   <main>
-    <section id="step-upload">
-      <h2>1. Upload a packet</h2>
+    <ol class="steps" aria-label="Progress">
+      <li id="nav-upload" aria-current="step"><span class="dot" aria-hidden="true"></span>Upload</li>
+      <li id="nav-review"><span class="dot" aria-hidden="true"></span>Review layout</li>
+      <li id="nav-result"><span class="dot" aria-hidden="true"></span>Download</li>
+    </ol>
+
+    <div id="progress" class="progress" hidden><span></span></div>
+    <p id="upload-status" class="message" role="status"></p>
+    <button id="retry" type="button" class="secondary" hidden>Try again</button>
+
+    <section id="step-upload" class="card">
+      <h2>Format a homework packet</h2>
+      <p class="lead">Upload the plain Word file and get it back in the house style.</p>
       <form id="upload-form" novalidate>
-        <label class="file">Packet (.docx)
-          <input type="file" name="file" accept=".docx">
+        <label class="drop" id="drop">
+          <input type="file" name="file" accept=".docx" aria-describedby="drop-hint">
+          <svg class="doc" viewBox="0 0 32 32" aria-hidden="true"><path d="M8 3h11l7 7v17a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" fill="#fff" stroke="currentColor" stroke-width="1.5"/><path d="M19 3v5a2 2 0 0 0 2 2h5M11 16h10M11 20h10M11 24h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          <span class="drop-text">
+            <strong id="file-name">Drop a packet here, or <span class="link">browse</span></strong>
+            <span id="drop-hint">Word document (.docx), up to 25 MB</span>
+          </span>
         </label>
+
         <div id="upload-actions" class="actions" hidden>
-          <button id="details-toggle" type="button" class="toggle" aria-expanded="false" aria-controls="packet-details">
-            Packet details <span class="chevron" aria-hidden="true">&#9662;</span>
+          <button id="details-toggle" type="button" class="secondary toggle" aria-expanded="false" aria-controls="packet-details">
+            Packet details
+            <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
+          <span id="details-summary" class="summary"></span>
           <button type="submit">Convert</button>
         </div>
+
         <div id="packet-details" hidden>
           <div class="row">
             <label>Level
@@ -55,35 +75,58 @@
           </div>
         </div>
       </form>
-      <p id="upload-status" role="status"></p>
-      <button id="retry" type="button" class="secondary" hidden>Try again</button>
     </section>
 
-    <section id="step-preview" hidden>
-      <h2>2. New layout detected: review the preview</h2>
-      <p class="lead">This layout is new. The preview shows structure only (no document text was sent to the AI).</p>
-      <div id="preview-frame"></div>
-      <button id="approve-preview" type="button">Looks right, convert my file</button>
-    </section>
+    <div class="workspace">
+      <section id="step-preview" class="card" hidden>
+        <div class="card-head">
+          <div>
+            <h2>This layout is new. Does the plan look right?</h2>
+            <p class="lead">Each box is one part of your packet and how it will be formatted. Only this structure
+              was used to plan the layout, never the text.</p>
+          </div>
+          <button id="approve-preview" type="button">Looks right, convert</button>
+        </div>
+        <div id="preview-frame"></div>
+      </section>
 
-    <section id="step-output" hidden>
-      <h2>3. Result</h2>
-      <ul id="validation"></ul>
-      <p class="downloads"><a id="download-docx" href="#">Download .docx</a><span id="pdf-part"><a id="view-pdf" href="#" target="_blank">View as PDF</a></span></p>
-      <button id="approve-output" type="button" hidden>Looks good, save this layout for future packets</button>
-      <p id="saved-note" role="status" hidden></p>
-    </section>
+      <section id="step-output" class="card" hidden>
+        <div class="card-head">
+          <div>
+            <h2>Your packet is ready</h2>
+            <p id="result-name" class="lead"></p>
+          </div>
+          <div class="downloads">
+            <span id="pdf-part"><a id="view-pdf" class="button secondary" href="#" target="_blank" rel="noopener">Open PDF</a></span>
+            <a id="download-docx" class="button" href="#">Download Word file</a>
+          </div>
+        </div>
+        <div id="pages" class="pages" hidden>
+          <div><span>Before</span><span class="bar" aria-hidden="true"><i id="pages-old"></i></span><b id="pages-old-text"></b></div>
+          <div><span>After</span><span class="bar" aria-hidden="true"><i id="pages-new"></i></span><b id="pages-new-text"></b></div>
+          <p id="pages-note"></p>
+        </div>
+        <ul id="validation"></ul>
+        <div id="save-layout" class="callout" hidden>
+          <p><strong>Use this layout again?</strong> Save it and packets built the same way will convert without a review.</p>
+          <button id="approve-output" type="button" class="secondary">Save this layout</button>
+        </div>
+        <p id="saved-note" class="message ok" role="status" hidden></p>
+        <div id="pdf-frame" class="pdf" hidden></div>
+      </section>
 
-    <section id="step-chat" hidden>
-      <h3>Not right? Tell us what to change</h3>
-      <p class="hint">Describe the layout problem. Do not paste document text.</p>
-      <ol id="chat-log"></ol>
-      <form id="chat-form">
-        <input type="text" id="chat-input" placeholder="e.g. Put the word list in 4 columns">
-        <button type="submit" class="secondary">Send</button>
-      </form>
-      <p id="chat-error" class="error" role="alert"></p>
-    </section>
+      <section id="step-chat" class="card" hidden>
+        <h2>Ask for a change</h2>
+        <p class="hint">Describe the layout you want. Do not paste document text.</p>
+        <ol id="chat-log"></ol>
+        <form id="chat-form">
+          <input type="text" id="chat-input" maxlength="1000" aria-label="What should change"
+                 placeholder="Use 4 columns">
+          <button type="submit" class="secondary">Send</button>
+        </form>
+        <p id="chat-error" class="message error" role="alert"></p>
+      </section>
+    </div>
   </main>
   <script src="/static/app.js" type="module"></script>
 </body>

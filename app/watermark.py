@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import re
 import struct
+import zlib
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from lxml import etree
@@ -67,7 +69,30 @@ def image_info(data: bytes) -> ImageInfo:
     return info
 
 
-def _jpeg_size(data: bytes) -> tuple[int, int]:
+def check_complete(data: bytes) -> None:
+    """Refuse a cut-off or damaged picture, which Word would show as an empty box on every page.
+    `data` has passed image_info. Raises ValueError with a message safe to show to a user."""
+    if data[:4] == b"\x89PNG":
+        pos = 8
+        while pos + 12 <= len(data):
+            length, kind = struct.unpack(">I4s", data[pos:pos + 8])
+            end = pos + 12 + length
+            if end > len(data) or zlib.crc32(data[pos + 4:end - 4]) != int.from_bytes(data[end - 4:end], "big"):
+                break
+            if kind == b"IEND":
+                return
+            pos = end
+    else:
+        # The end marker must follow the picture's own last scan. Walking the segments skips a photo's
+        # thumbnail, which has scan and end markers of its own.
+        scan = next((i for marker, i in _jpeg_segments(data) if marker == 0xDA), None)
+        if scan is not None and data.rfind(b"\xff\xd9") > data.rfind(b"\xff\xda") >= scan:
+            return
+    raise ValueError("The watermark image is damaged or incomplete. Please choose another copy of it.")
+
+
+def _jpeg_segments(data: bytes) -> Iterator[tuple[int, int]]:
+    """(marker, position) of each segment that has a length, up to and including the first scan."""
     i = 2
     while i + 4 <= len(data):
         if data[i] != 0xFF:
@@ -79,12 +104,18 @@ def _jpeg_size(data: bytes) -> tuple[int, int]:
         if marker == 0x01 or 0xD0 <= marker <= 0xD8:  # markers without a length
             i += 2
             continue
-        (length,) = struct.unpack(">H", data[i + 2:i + 4])
+        yield marker, i
+        if marker == 0xDA:  # picture data follows, not segments
+            break
+        i += 2 + struct.unpack(">H", data[i + 2:i + 4])[0]
+
+
+def _jpeg_size(data: bytes) -> tuple[int, int]:
+    for marker, i in _jpeg_segments(data):
         # Start-of-frame markers carry the size; C4, C8 and CC are other tables.
         if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC) and i + 9 <= len(data):
             height, width = struct.unpack(">HH", data[i + 5:i + 9])
             return width, height
-        i += 2 + length
     raise ValueError("The watermark image is a damaged JPEG: its size cannot be read.")
 
 

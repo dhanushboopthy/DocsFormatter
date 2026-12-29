@@ -1,16 +1,20 @@
 """Open a .docx package and expose its parts.
 
 Shared by validate_in, fingerprint, transform and validate_out.
-POC level: no zip-bomb / XXE / zip-slip hardening (see docs/POC_BLOCKERS.md known limitations).
+Uploads are untrusted: the unpacked size and entry count are limited, and XML entities and DOCTYPEs are
+refused. Parts are only ever read into memory, never extracted to disk, so entry names cannot escape.
 """
 
 from __future__ import annotations
 
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from lxml import etree
+
+from app.config import settings
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -30,14 +34,20 @@ class Package:
     _zip: zipfile.ZipFile | None = None
 
     def read(self, name: str) -> bytes:
-        return self._zip.read(name)
+        # ZipFile.read would unpack the whole stream, however small the entry says it is; asking for an
+        # exact size stops there, so an entry cannot get past the limits checked in open_package.
+        with self._zip.open(name) as f:
+            return f.read(self._zip.getinfo(name).file_size)
 
     def xml(self, name: str) -> etree._Element:
         """Parse a part. Raises DocxError (names the part) if it is not well-formed."""
         try:
-            return etree.fromstring(self.read(name))
+            root = etree.fromstring(self.read(name), etree.XMLParser(resolve_entities=False, no_network=True))
         except (etree.XMLSyntaxError, KeyError) as e:
             raise DocxError(f"The file is damaged: {name} cannot be read ({e}).") from e
+        if root.getroottree().docinfo.doctype:  # Word never writes one; it is how XML entity attacks start
+            raise DocxError(f"The file is not a normal Word document: {name} contains a DOCTYPE.")
+        return root
 
     def close(self) -> None:
         if self._zip:
@@ -52,8 +62,20 @@ def open_package(path: Path) -> Package:
         raise DocxError("This file is password-protected. Remove the password and upload it again.")
     try:
         z = zipfile.ZipFile(path)
+        # Checked before anything is unpacked. XML has its own, lower limit: parsed, it takes about
+        # 30 times its size in memory.
+        entries = z.infolist()
+        xml_size = sum(e.file_size for e in entries if e.filename.endswith((".xml", ".rels")))
+        if (len(entries) > settings.max_zip_entries
+                or sum(e.file_size for e in entries) > settings.max_uncompressed_mb * 1024 * 1024
+                or xml_size > settings.max_xml_mb * 1024 * 1024):
+            z.close()
+            raise DocxError("This Word file is too large or complex to process.")
+        if any(e.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) for e in entries):
+            z.close()
+            raise zipfile.BadZipFile("a compression method Word does not use")
         bad = z.testzip()
-    except (zipfile.BadZipFile, OSError):
+    except (zipfile.BadZipFile, zlib.error, EOFError, OSError, RuntimeError, NotImplementedError):
         raise DocxError("This is not a valid Word file (.docx). It may be corrupted or incomplete.")
     if bad:
         z.close()

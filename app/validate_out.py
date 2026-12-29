@@ -14,6 +14,7 @@ import re
 import signal
 import subprocess
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -203,6 +204,8 @@ def missing_old_text(input_docx: Path, output_docx: Path, applied_edits: list[st
 def convert_to_pdf(docx: Path, out_dir: Path, timeout_s: float) -> Path:
     """Convert with headless LibreOffice. Plain timeout; its process group is killed if it hangs."""
     out_dir.mkdir(parents=True, exist_ok=True)
+    pdf = out_dir / (Path(docx).stem + ".pdf")
+    pdf.unlink(missing_ok=True)  # one from an earlier version must not pass for this run's result
     profile = (out_dir / "lo_profile").resolve()
     cmd = ["soffice", "--headless", "--norestore", f"-env:UserInstallation=file://{profile}",
            "--convert-to", "pdf", "--outdir", str(out_dir), str(docx)]
@@ -216,7 +219,6 @@ def convert_to_pdf(docx: Path, out_dir: Path, timeout_s: float) -> Path:
         os.killpg(proc.pid, signal.SIGKILL)
         proc.wait()
         raise OutputError(f"LibreOffice timed out after {timeout_s:g}s while opening the file")
-    pdf = out_dir / (Path(docx).stem + ".pdf")
     if not pdf.exists():
         raise OutputError("LibreOffice could not open the file")
     return pdf
@@ -230,9 +232,14 @@ def count_pdf_pages(pdf: Path) -> int:
 
 
 def _add_pages(report: OutputReport, input_docx: Path, output_docx: Path, work_dir: Path) -> None:
+    def pages(docx: Path, name: str) -> int:
+        return count_pdf_pages(convert_to_pdf(docx, work_dir / name, settings.lo_timeout_s))
+
     try:
-        old = count_pdf_pages(convert_to_pdf(input_docx, work_dir / "old", settings.lo_timeout_s))
-        new = count_pdf_pages(convert_to_pdf(output_docx, work_dir / "new", settings.lo_timeout_s))
+        # Side by side: each run has its own LibreOffice profile, and the user is waiting for both.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            old_run, new_run = pool.submit(pages, input_docx, "old"), pool.submit(pages, output_docx, "new")
+            old, new = old_run.result(), new_run.result()
     except OutputError as e:
         report.errors.append(str(e))
         return

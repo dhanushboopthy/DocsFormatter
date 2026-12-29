@@ -84,10 +84,11 @@ def _convert(job: Job, rulebook: dict) -> None:
             input_path, output, result.applied_edits, rulebook, job.form, job.dir / "work",
             with_pages=settings.check_pages,
         )
-    except Exception as e:  # a crash becomes a failed job with a message, not a server error
+    except Exception:  # a crash becomes a failed job with a message, not a server error
         log.exception("conversion failed for job %s", job.id)
         output.unlink(missing_ok=True)
-        job.messages.append(f"The conversion failed: {e}")
+        job.messages.append("Something went wrong while converting this packet, so there is no result to download. "
+                            "Your original file is not changed.")
         _set(job, State.FAILED)
         return
 
@@ -174,7 +175,7 @@ def chat(job: Job, message: str) -> Job:
         job.rulebook_version = revised["version"]
     job.chat += [
         {"from": "user", "text": message},
-        {"from": "system", "text": f"Created rulebook version {revised['version']}."},
+        {"from": "system", "text": f"Layout updated (version {revised['version']})."},
     ]
     save_job(job)
     if not previewing:

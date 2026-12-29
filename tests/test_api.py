@@ -4,7 +4,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from builders import doc, p, png
+from builders import doc, jpeg_header, p, png
 from fastapi.testclient import TestClient
 from lxml import etree
 
@@ -241,6 +241,9 @@ def test_no_watermark_converts_without_one(client, old_sample, tmp_path):
 @pytest.mark.parametrize("watermark, picture, message", [
     ("custom", None, "choose a watermark image"),
     ("custom", b"GIF89a not a png", "PNG or JPEG"),
+    ("custom", png(60, 30)[:40], "damaged"),                                 # cut off
+    ("custom", png(60, 30).replace(b"IDAT", b"IDAX"), "damaged"),            # checksum does not match
+    ("custom", jpeg_header(60, 30) + b"\xff\xda\x00\x02 half a", "damaged"),  # no end marker
     ("sparkles", None, "Watermark must be"),
 ])
 def test_bad_watermark_choices_are_rejected_without_a_job(client, old_sample, watermark, picture, message):

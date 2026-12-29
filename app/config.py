@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     max_upload_mb: int = 25
     max_watermark_mb: int = 5
     max_uncompressed_mb: int = 200
+    max_xml_mb: int = 10  # all XML parts together; the client's sample packet has 0.2 MB
     max_zip_entries: int = 500
     lo_timeout_s: int = 60
     check_pages: bool = True  # run LibreOffice for the "opens" check and page counts
@@ -24,6 +25,11 @@ class Settings(BaseSettings):
     font_min_pt: float = 11.0
     margin_min_in: float = 0.5
     page_reduction_target: float = 0.30
+
+    app_users: str = ""  # "name:password,name:password" turns on sign-in; empty = open (local use)
+    # Uploads and results are deleted this long after last use. 0 = keep them: the default on your own
+    # computer. The server image sets 24 (see Dockerfile).
+    job_ttl_hours: float = 0
 
     jobs_dir: Path = Path("./var/jobs")
     rulebooks_dir: Path = Path("./rulebooks")

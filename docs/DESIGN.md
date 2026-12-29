@@ -20,6 +20,10 @@ not to harden it.
 | One working directory per job | TTL cleanup of old jobs, concurrency handling |
 | `AI_MOCK=1` for development | Persistence beyond JSON files, auth, deployment |
 
+**Added since, for client demos** (this overrides the table and later "not handled" notes): upload and unpacked
+size limits, entry-count limit, no XML entities or DOCTYPEs, deletion of jobs after `JOB_TTL_HOURS`, optional
+sign-in (`APP_USERS`), and a container image. Still out: individual accounts, AI backoff, concurrent edits of one job.
+
 Build order is in [POC_STORY.md](POC_STORY.md) (8 pieces, test-first, one commit each).
 
 ## 1. Problem

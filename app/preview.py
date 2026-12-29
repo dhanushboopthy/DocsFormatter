@@ -37,13 +37,15 @@ UI_PHRASES = [
 ]
 PREVIEW_WORDS = frozenset(re.findall(r"[a-z]+", " ".join([*ROLE_LABELS.values(), *UI_PHRASES, "draft approved"]).lower()))
 
-_CSS = """body{font-family:sans-serif;background:#eee;margin:0;padding:16px}
-.page{max-width:620px;margin:auto;background:#fff;border:1px solid #bbb;padding:12px}
-.note{font-size:12px;color:#555;margin-bottom:8px}
-.band{background:#dde7f5;border:1px dashed #6b8cc7;padding:6px 10px;margin:6px 0;font-size:13px}
-.band.wm{background:#f3ece0;border-color:#c9a36b}
-.box{border:1px solid #888;background:#fafafa;padding:8px 10px;margin:6px 0;font-size:14px}
-.box span{display:block;font-size:11px;color:#666;margin-top:3px}"""
+# Same Fluent colours as static/styles.css; the preview is its own document, so it cannot share the file.
+_CSS = """body{font:14px/20px "Segoe UI",Selawik,"Open Sans",system-ui,sans-serif;color:#242424;background:#f5f5f5;margin:0;padding:16px}
+.page{max-width:620px;margin:auto;background:#fff;border-radius:4px;box-shadow:0 0 2px rgba(0,0,0,.12),0 2px 4px rgba(0,0,0,.14);padding:20px}
+.note{font-size:12px;line-height:16px;color:#616161;margin-bottom:12px}
+.band{background:#ebf3fc;color:#0c3b5e;border-radius:4px;padding:6px 12px;margin:8px 0;font-size:12px;line-height:16px}
+.band.wm{background:#f5f5f5;color:#616161}
+.box{border:1px solid #d1d1d1;border-radius:4px;padding:8px 12px;margin:8px 0}
+.box b{font-weight:600}
+.box span{display:block;font-size:12px;line-height:16px;color:#616161;margin-top:2px}"""
 
 
 def _tags(role: str, rules: list[dict]) -> list[str]:

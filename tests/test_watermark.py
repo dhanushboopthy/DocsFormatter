@@ -6,7 +6,7 @@ import pytest
 from builders import jpeg_header, png
 from lxml import etree
 
-from app.watermark import A_NS, R_NS, V_NS, WP_NS, apply_watermark, find_watermarks, image_info
+from app.watermark import A_NS, R_NS, V_NS, WP_NS, apply_watermark, check_complete, find_watermarks, image_info
 
 HEADERS = ["word/header1.xml", "word/header2.xml", "word/header3.xml"]
 R = "{%s}" % R_NS
@@ -28,6 +28,16 @@ def shape_rel(shape):
 
 
 # ---- reading the picture ----------------------------------------------------------------------
+
+def test_a_photo_cut_off_before_its_picture_data_is_refused():
+    scan = b"\xff\xda\x00\x02 data \xff\xd9"
+    thumbnail = b"\xff\xd8" + scan
+    exif = b"\xff\xe1" + (len(thumbnail) + 2).to_bytes(2, "big") + thumbnail
+    start = b"\xff\xd8" + exif + jpeg_header(40, 20)[2:]
+    check_complete(start + scan)
+    with pytest.raises(ValueError, match="damaged"):
+        check_complete(start)  # only the thumbnail inside it is complete
+
 
 def test_png_and_jpeg_sizes_are_read():
     info = image_info(png(40, 20))

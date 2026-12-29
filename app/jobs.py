@@ -1,7 +1,7 @@
 """Per-job working directory and state.
 
 One directory per upload under JOBS_DIR, named by a random 32-character hex id; the state is saved
-as job.json inside it. No shared mutable state. (Quick POC: no TTL cleanup of old jobs.)
+as job.json inside it. No shared mutable state. `purge_old` deletes jobs past their retention time.
 
 States: UPLOADED, VALIDATED, FINGERPRINTED, RULEBOOK_DRAFTING, PREVIEW_PENDING, PREVIEW_APPROVED,
 TRANSFORMED, OUTPUT_VALIDATED, DELIVERED, FAILED.
@@ -10,13 +10,17 @@ TRANSFORMED, OUTPUT_VALIDATED, DELIVERED, FAILED.
 from __future__ import annotations
 
 import json
+import logging
+import os
 import re
 import shutil
+import time
 import uuid
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
+log = logging.getLogger(__name__)
 _ID = re.compile(r"^[0-9a-f]{32}$")
 
 
@@ -74,7 +78,10 @@ def save_job(job: Job) -> None:
         "chat": job.chat,
         "file_name": job.file_name,
     }
-    (job.dir / "job.json").write_text(json.dumps(data, indent=2) + "\n")
+    # Replaced in one step, as other requests may read or save the same job meanwhile.
+    tmp = job.dir / f"job.json.{uuid.uuid4().hex}.tmp"
+    tmp.write_text(json.dumps(data, indent=2) + "\n")
+    os.replace(tmp, job.dir / "job.json")
 
 
 def load_job(jobs_dir: Path, job_id: str) -> Job:
@@ -99,3 +106,29 @@ def load_job(jobs_dir: Path, job_id: str) -> Job:
 def delete_job(job: Job) -> None:
     """Remove a job's directory (used when an upload is rejected, so nothing is kept)."""
     shutil.rmtree(job.dir, ignore_errors=True)
+
+
+def purge_old(jobs_dir: Path, ttl_hours: float, now: float | None = None) -> int:
+    """Delete jobs not touched for `ttl_hours` (0 = keep everything). Returns how many were deleted.
+    Only directories named like a job id are considered, so a wrong JOBS_DIR cannot lose other files."""
+    jobs_dir = Path(jobs_dir)
+    if ttl_hours <= 0 or not jobs_dir.is_dir():
+        return 0
+    cutoff = (time.time() if now is None else now) - ttl_hours * 3600
+    deleted = 0
+    for job_dir in jobs_dir.iterdir():
+        if not _ID.match(job_dir.name) or job_dir.is_symlink() or not job_dir.is_dir():
+            continue
+        state = job_dir / "job.json"
+        try:
+            touched = (state if state.exists() else job_dir).stat().st_mtime
+        except FileNotFoundError:  # removed meanwhile
+            continue
+        if touched < cutoff:
+            try:
+                shutil.rmtree(job_dir)
+            except OSError:
+                log.exception("could not delete expired job %s; its files are still on disk", job_dir.name)
+                continue
+            deleted += 1
+    return deleted

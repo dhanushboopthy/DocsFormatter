@@ -25,12 +25,12 @@ Status of the blockers is in [POC_BLOCKERS.md](POC_BLOCKERS.md).
    *In the POC:* a warning below 30%. Measured: the client sample 14 to 7 pages, the synthetic packet 5 to 3
    (LibreOffice counts, approximate).
 7. **Retention and privacy.** How long may uploaded packets be kept on the server?
-   *In the POC:* kept until someone deletes them; there is no cleanup. Only structure metadata is sent to the
-   AI, never document text (proven by tests).
+   *Now:* on a server, deleted 24 hours after last use (`JOB_TTL_HOURS`); to be confirmed by the client. Only structure
+   metadata is sent to the AI, never document text (proven by tests).
 8. **Deployment.** Local tool, shared internal server, or cloud? This sets auth needs and where the
    OpenRouter key lives.
-   *In the POC:* local only, no authentication, and no protection against hostile files, so it must not
-   be exposed to untrusted users.
+   *Now:* undecided. The container image runs in any of these. Sign-in is an optional shared list
+   (`APP_USERS`); individual accounts are wanted later.
 9. **Model choice.** Which OpenRouter model should be used for rulebook drafting?
    *In the POC:* built and tested against a mock and a simulated model; **never run against a real model**
    because no key or model name has been supplied yet.
