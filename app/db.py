@@ -46,6 +46,15 @@ CREATE INDEX packets_batch ON packets(batch)
 """, """
 ALTER TABLE sign_in_attempts ADD COLUMN address TEXT; -- see accounts.line_of
 CREATE INDEX sign_in_attempts_address ON sign_in_attempts(address, at)
+""", """
+CREATE TABLE layout_events (               -- see app/audit.py
+  id INTEGER PRIMARY KEY,
+  at REAL NOT NULL,
+  user_id INTEGER REFERENCES users(id),    -- NULL when sign-in is off
+  layout TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  action TEXT NOT NULL
+)
 """)
 
 

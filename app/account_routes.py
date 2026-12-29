@@ -10,8 +10,9 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from app import accounts, packets, rulebook_store
+from app import accounts, audit, packets, rulebook_store
 from app.config import settings
+from app.db import connect
 from app.preview import ROLE_LABELS
 from app.security import cookie_name
 
@@ -160,16 +161,26 @@ def _contents(roles: list[str]) -> str:
 
 @admin.get("/layouts")
 def layouts() -> list[dict]:
+    approved = audit.approvals()
     return [{"id": x["id"], "version": x["version"], "saved_at": x["saved_at"], "on": x["on"],
+             "approved": approved.get((x["id"], x["version"])),  # None: from before there was a record
              "contents": _contents(x["roles"])} for x in rulebook_store.layouts(settings.rulebooks_dir)]
 
 
+@admin.get("/layouts/history")
+def layout_history() -> list[dict]:
+    return audit.recent()
+
+
 @admin.post("/layouts/{layout_id}")
-def change_layout(layout_id: str, body: LayoutChange) -> dict:
-    try:
-        rulebook_store.switch(layout_id, body.on, settings.rulebooks_dir)
-    except LookupError:
+def change_layout(layout_id: str, body: LayoutChange, request: Request) -> dict:
+    found = next((x for x in rulebook_store.layouts(settings.rulebooks_dir) if x["id"] == layout_id), None)
+    if found is None:
         raise HTTPException(status_code=404, detail="That layout no longer exists.")
+    if found["on"] != body.on:
+        with connect() as db:
+            audit.record(db, audit.ON if body.on else audit.OFF, layout_id, found["version"], request.state.user.id)
+            rulebook_store.switch(layout_id, body.on, settings.rulebooks_dir)
     return {}
 
 

@@ -128,6 +128,7 @@ app/
   account_routes.py  Sign-in, own password, "My packets" and the admin page
   packets.py         Lists of packets: history and batches
   db.py              SQLite file for accounts, sessions and history
+  audit.py           The record of who approved, rejected or switched a layout, and when
   backup.py          The daily backup, and putting one back
   health.py          What /healthz checks, so that a monitoring service can raise the alarm
   config.py          Settings (env vars, limits, floors)

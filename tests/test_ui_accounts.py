@@ -131,6 +131,13 @@ def test_an_admin_manages_people_and_layouts(page):
 
     layout = page.locator("#layouts tr")
     expect(layout).to_contain_text("In use")
+    expect(layout).to_contain_text("Not recorded")
+    expect(page.locator("#no-history")).to_be_visible()
     layout.get_by_role("button").click()
     expect(layout).to_contain_text("Off")
+    decision = page.locator("#history tr")
+    expect(decision).to_have_count(1)
+    expect(decision).to_contain_text("Boss")
+    expect(decision).to_contain_text("Switched off")
+    expect(decision).to_contain_text("ela_prefix_spelling (version 1)")
     expect(page.locator("#status")).to_contain_text("switched off")

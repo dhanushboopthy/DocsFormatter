@@ -109,9 +109,7 @@ def layouts(rulebooks_dir: Path) -> list[dict]:
 
 
 def switch(rulebook_id: str, on: bool, rulebooks_dir: Path) -> None:
-    """Use or stop using a saved layout. Its files stay. Raises LookupError for an unknown one."""
-    if rulebook_id not in {x["id"] for x in layouts(rulebooks_dir)}:
-        raise LookupError(rulebook_id)
+    """Use or stop using a saved layout. Its files stay."""
     if on:
         _off_path(rulebook_id, rulebooks_dir).unlink(missing_ok=True)
     else:

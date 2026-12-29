@@ -86,6 +86,19 @@ def test_a_batch_from_upload_to_zip(page, files):
         assert sorted(z.namelist()) == ["a - Level C - Week 1.docx", "b - Level C - Week 1.docx", "known - Level C - Week 5.docx"]
 
 
+def test_a_rejected_layout_leaves_the_others_to_try_again(page, files):
+    choose(page, files("a", "b"))
+    page.click(CONVERT)
+    expect(page.locator("#batch-summary")).to_have_text("1 to review, 1 waiting for a layout to be saved.")
+    page.locator("#batch-list button", has_text="Review").click()
+    page.click("#reject-preview")
+    page.click("#batch-back a")
+    expect(page.locator("#batch-summary")).to_have_text("2 not converted.")
+    waited = page.locator("#batch-list li", has_text="no longer being reviewed")
+    waited.get_by_role("button", name="Try again").click()
+    expect(page.locator("#batch-summary")).to_have_text("1 to review, 1 not converted.")
+
+
 def test_a_refresh_returns_to_the_batch(page, files, held):  # noqa: F811
     choose(page, files("known", "a"))
     page.click(CONVERT)

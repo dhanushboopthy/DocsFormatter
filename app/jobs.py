@@ -4,7 +4,7 @@ One directory per upload under JOBS_DIR, named by a random 32-character hex id; 
 as job.json inside it. No shared mutable state. `purge_old` deletes jobs past their retention time.
 
 States: UPLOADED, VALIDATED, FINGERPRINTED, RULEBOOK_DRAFTING, PREVIEW_PENDING, PREVIEW_APPROVED,
-TRANSFORMED, OUTPUT_VALIDATED, DELIVERED, FAILED.
+TRANSFORMED, OUTPUT_VALIDATED, DELIVERED, FAILED, REJECTED.
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ class State(str, Enum):
     OUTPUT_VALIDATED = "OUTPUT_VALIDATED"
     DELIVERED = "DELIVERED"
     FAILED = "FAILED"
+    REJECTED = "REJECTED"  # the person did not want the new layout; the upload is still there to plan again
 
 
 @dataclass
@@ -50,7 +51,7 @@ class Job:
     report: dict = field(default_factory=dict)  # the output validation result, for the API
     input_file: str | None = None               # name of the saved upload inside the job directory
     draft: dict | None = None                   # the AI draft while it is only being previewed (not stored yet)
-    rulebook_status: str | None = None          # "draft" until the user approves the real output
+    rulebook_status: str | None = None          # "draft" until the user approves the real output, or rejects it
     chat: list[dict] = field(default_factory=list)  # [{"from": "user" | "system", "text": ...}]
     file_name: str | None = None                # the uploaded file's own name, for the week suggestion
     notice: str | None = None                   # why the last action did not happen (see app/worker.py)

@@ -110,7 +110,10 @@
             <p class="lead">Each box is one part of your packet and how it will be formatted. Only this structure
               was used to plan the layout, never the text.</p>
           </div>
-          <button id="approve-preview" type="button">Looks right, convert</button>
+          <div class="downloads">
+            <button id="reject-preview" type="button" class="secondary">Reject</button>
+            <button id="approve-preview" type="button">Looks right, convert</button>
+          </div>
         </div>
         <div id="preview-frame"></div>
       </section>
@@ -134,7 +137,10 @@
         <ul id="validation"></ul>
         <div id="save-layout" class="callout" hidden>
           <p><strong>Use this layout again?</strong> <span id="save-layout-why"></span></p>
-          <button id="approve-output" type="button" class="secondary">Save this layout</button>
+          <div class="downloads">
+            <button id="reject-output" type="button" class="secondary">Reject</button>
+            <button id="approve-output" type="button" class="secondary">Save this layout</button>
+          </div>
         </div>
         <p id="saved-note" class="message ok" role="status" hidden></p>
         <div id="pdf-frame" class="pdf" hidden></div>

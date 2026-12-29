@@ -6,7 +6,7 @@ import { $, api, postJson, request, show, showPerson } from "./api.js";
 import { chooseFiles, chosenFiles, closeBatch, missingWeek, openBatch, sendBatch, setTools } from "./batch.js";
 
 const OUTPUT_STATES = ["OUTPUT_VALIDATED", "DELIVERED"];
-const RETRY_STATES = ["VALIDATED", "FINGERPRINTED"];  // uploaded, but neither planned nor converted
+const RETRY_STATES = ["VALIDATED", "FINGERPRINTED", "REJECTED"];  // uploaded, but neither planned nor converted
 const GONE = "That packet is no longer on the server. Please upload it again.";
 const form = $("upload-form");
 
@@ -125,9 +125,11 @@ async function render(next) {
   show("step-preview", pending);
   show("step-output", output);
   show("step-chat", draft && (pending || output));
+  const rejected = job.state === "REJECTED";
   show("retry", canRetry);
+  $("retry").textContent = rejected ? "Plan it again" : "Try again";
   show("save-layout", output && draft);
-  show("start-over", pending || output);
+  show("start-over", pending || output || rejected);
   show("saved-note", justSaved);
   if (justSaved) {
     $("saved-note").textContent = (job.messages[job.messages.length - 1] || "This layout is saved.")
@@ -139,7 +141,7 @@ async function render(next) {
 
   const failed = job.state === "FAILED" || canRetry;
   const problem = job.notice || (failed ? job.messages.join(" ") : "");
-  setStatus(problem, Boolean(problem));
+  setStatus(problem, Boolean(problem) && (!rejected || Boolean(job.notice)));  // a rejected layout is no error
 
   renderChat();
   if (pending) await renderPreview();
@@ -258,6 +260,15 @@ $("retry").addEventListener("click", () => {
 $("approve-preview").addEventListener("click", () => {
   setStatus("Converting your packet. This can take up to a minute.");
   return run(() => post("preview/approve"));
+});
+
+$("reject-preview").addEventListener("click", () => run(() => post("reject")));
+
+$("reject-output").addEventListener("click", () => {
+  // A result can be the work of several rounds of feedback, and it is gone after this.
+  if (confirm("Reject this layout? The converted file is deleted. Your packet stays, so it can be planned again.")) {
+    run(() => post("reject"));
+  }
 });
 
 $("chat-form").addEventListener("submit", async (e) => {

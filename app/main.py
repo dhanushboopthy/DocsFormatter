@@ -273,13 +273,17 @@ def chat(job: OwnJob, body: ChatBody) -> dict:
 
 @app.post("/api/jobs/{job_id}/output/approve")
 def approve_output(job: OwnJob) -> dict:
-    if job.working or worker.status(job.id):
-        raise HTTPException(status_code=409, detail="This packet is being updated. Please wait for the new result.")
-    job = _state_guard(pipeline.approve_output, job)
+    job = _state_guard(worker.at_once, job.id, pipeline.approve_output)
     for other in batches.siblings(job):
         if other.state is State.LAYOUT_WAITING and other.layout == job.layout:
             _go_on(other.id)
     return _job_response(job)
+
+
+@app.post("/api/jobs/{job_id}/reject")
+def reject(job: OwnJob) -> dict:
+    """No to a new layout, as a plan or as a result. Packets that waited for it offer "Try again"."""
+    return _job_response(_state_guard(worker.at_once, job.id, pipeline.reject))
 
 
 def _go_on(job_id: str) -> None:

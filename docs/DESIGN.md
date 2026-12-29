@@ -110,7 +110,8 @@ Non-goals (POC)
 ```
 
 Job states: `UPLOADED → VALIDATED → FINGERPRINTED → (RULEBOOK_DRAFTING → PREVIEW_PENDING →
-PREVIEW_APPROVED)? → TRANSFORMED → OUTPUT_VALIDATED → DELIVERED`, plus `FAILED` with a reason.
+PREVIEW_APPROVED)? → TRANSFORMED → OUTPUT_VALIDATED → DELIVERED`, plus `FAILED` with a reason, and `REJECTED` when the
+person does not want a new layout.
 
 ## 5. Architecture
 
@@ -256,6 +257,8 @@ A failing report means the output file is deleted and never offered. Measured on
   An abandoned job never leaves an approved rulebook.
 - Files are `<id>.v<N>.json` and are never edited. Promotion writes a sidecar `<id>.v<N>.status.json`
   whose status overrides the one inside the file.
+- Who approved, rejected or switched a layout, and when, is recorded in `var/app.db` (`app/audit.py`), without names of
+  files or text. The record is kept for good and is part of the backup.
 - A second job for the same layout gets the next free version number.
 - The rulebook id of an AI draft is `layout_` plus the first 8 characters of the fingerprint hash.
 - The hand-written first rulebook is committed as `approved`.
@@ -273,6 +276,7 @@ See [RULEBOOK_SPEC.md](RULEBOOK_SPEC.md).
 | `POST /api/jobs/{id}/preview/approve` | Approve the preview; run the transform |
 | `POST /api/jobs/{id}/chat` | Body `{message}`. Revises the rulebook; returns a new preview |
 | `POST /api/jobs/{id}/output/approve` | Promote DRAFT to APPROVED |
+| `POST /api/jobs/{id}/reject` | No to a new layout, at the preview or at the result. The result is deleted, the upload stays; `retry` plans it again |
 | `GET /api/jobs/{id}/output.docx` | Download |
 | `GET /api/jobs/{id}/output.pdf` | LibreOffice render for viewing |
 | `POST /api/sign-in`, `POST /api/sign-out`, `GET /api/me`, `POST /api/password` | Session cookie and own password |
@@ -280,7 +284,8 @@ See [RULEBOOK_SPEC.md](RULEBOOK_SPEC.md).
 | `GET /api/batches/{batch}` | The packets the person uploaded together, with status. The page makes up the random id and sends it as `batch` with each `POST /api/jobs` |
 | `GET /api/batches/{batch}/packets.zip` | The Word files of that batch that are ready |
 | `GET`, `POST /api/admin/people`; `POST /api/admin/people/{id}` and `/{id}/reset` | Admin: list, add, disable or enable, new temporary password |
-| `GET /api/admin/layouts`; `POST /api/admin/layouts/{id}` | Admin: list saved layouts, switch one on or off |
+| `GET /api/admin/layouts`; `POST /api/admin/layouts/{id}` | Admin: list saved layouts with who approved them, switch one on or off |
+| `GET /api/admin/layouts/history` | Admin: the latest decisions about layouts: who, when, what, which version |
 | `GET /healthz` | Health check, open to everyone |
 
 Everything except signing in, the health check and the static files needs a signed-in person (401). Someone

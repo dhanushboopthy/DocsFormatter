@@ -311,6 +311,34 @@ def test_approving_the_output_saves_the_layout(page):
     expect(page.locator("#approve-output")).to_be_hidden()
 
 
+def test_rejecting_the_plan_keeps_the_packet_to_plan_again(page):
+    reach_preview(page)
+    page.click("#reject-preview")
+    expect(page.locator("#upload-status")).to_contain_text("You rejected this layout")
+    expect(page.locator("#upload-status")).not_to_have_class(re.compile("error"))
+    expect(page.locator("#step-preview")).to_be_hidden()
+    expect(page.locator("#step-chat")).to_be_hidden()
+    page.reload()  # a refresh comes back to it
+    page.get_by_role("button", name="Plan it again").click()
+    expect(page.locator("#step-preview")).to_be_visible()
+    expect(page.locator("#upload-status")).to_be_empty()
+
+
+def test_rejecting_the_result_asks_first(page):
+    reach_preview(page)
+    page.click("#approve-preview")
+    page.once("dialog", lambda d: d.dismiss())
+    page.click("#reject-output")
+    expect(page.locator("#step-output")).to_be_visible()
+    page.once("dialog", lambda d: d.accept())
+    page.click("#reject-output")
+    expect(page.locator("#upload-status")).to_contain_text("You rejected this layout")
+    expect(page.locator("#step-output")).to_be_hidden()
+    page.click("#start-over")
+    expect(page.locator("#packet-list li")).to_contain_text("Rejected")
+    expect(page.locator("#retry")).to_be_hidden()
+
+
 def test_the_same_layout_next_time_skips_the_preview(page, server):
     reach_preview(page)
     page.click("#approve-preview")

@@ -2,6 +2,8 @@
 
 import { $, api, postJson, show, showPerson } from "./api.js";
 
+const NOBODY = "Someone without an account";  // decided while sign-in was off
+
 function status(text, isError = false) {
   $("status").textContent = text;
   $("status").classList.toggle("error", isError);
@@ -66,17 +68,31 @@ function personRow(p) {
 
 function layoutRow(x) {
   const flip = () => change(() => postJson(`/api/admin/layouts/${x.id}`, { on: !x.on }), x.on ? `${x.id} is switched off.` : `${x.id} is in use again.`);
+  const day = (at) => new Date(at * 1000).toLocaleDateString();
+  const approved = x.approved ? `${x.approved.who || NOBODY}, ${day(x.approved.at)}` : `Not recorded, saved ${day(x.saved_at)}`;
   return row(
-    [`${x.id} (version ${x.version})`, x.contents, new Date(x.saved_at * 1000).toLocaleDateString(), x.on ? "In use" : "Off"],
+    [`${x.id} (version ${x.version})`, x.contents, approved, x.on ? "In use" : "Off"],
     [button(x.on ? "Switch off" : "Switch on", `Switch ${x.on ? "off" : "on"} ${x.id}`, flip)],
   );
 }
 
+function eventRow(e) {
+  const tr = document.createElement("tr");
+  const when = new Date(e.at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+  const action = e.action[0].toUpperCase() + e.action.slice(1);
+  for (const text of [when, e.who || NOBODY, action, `${e.layout} (version ${e.version})`]) tr.insertCell().textContent = text;
+  return tr;
+}
+
 async function load() {
-  const [people, layouts] = await Promise.all([api("/api/admin/people"), api("/api/admin/layouts")]);
+  const [people, layouts, history] = await Promise.all(
+    ["people", "layouts", "layouts/history"].map((list) => api(`/api/admin/${list}`)));
   $("people").replaceChildren(...people.map(personRow));
   $("layouts").replaceChildren(...layouts.map(layoutRow));
   show("no-layouts", !layouts.length);
+  $("history").replaceChildren(...history.map(eventRow));
+  show("history-table", history.length > 0);
+  show("no-history", !history.length);
 }
 
 $("add-form").addEventListener("submit", async (e) => {

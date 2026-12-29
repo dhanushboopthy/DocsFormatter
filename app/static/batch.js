@@ -120,7 +120,7 @@ function actionButton(text, name, onClick, primary = false) {
 function rowItem(p, actions) {
   const li = document.createElement("li");
   const name = p.file_name || "Packet";
-  const opens = p.id && ["Ready", "Needs review", "Failed"].includes(p.status);
+  const opens = p.id && ["Ready", "Needs review", "Failed", "Rejected"].includes(p.status);
   const title = element(opens ? "a" : "span", name);
   if (opens) title.href = `#${p.id}`;
   li.append(title, element("span", [p.level && `Level ${p.level}`, `Week ${p.week}`, p.problem].filter(Boolean).join(". "), "packet-details"));
@@ -144,7 +144,7 @@ function render(packets, actions) {
   const count = (...statuses) => rows.filter((r) => statuses.includes(r.status)).length;
   const ready = count("Ready");
   const review = count("Needs review");
-  const stopped = count("Failed", "Not accepted", "Not uploaded", "Not finished", "Files deleted");
+  const stopped = count("Failed", "Rejected", "Not accepted", "Not uploaded", "Not finished", "Files deleted");
   const waiting = count("Waiting for review");
   const going = rows.length - ready - review - stopped - waiting;
   $("batch-title").textContent = going ? `Converting ${plural(rows.length, "packet")}` : plural(rows.length, "packet");
