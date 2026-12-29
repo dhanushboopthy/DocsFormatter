@@ -23,9 +23,11 @@ from pathlib import Path
 
 from lxml import etree
 
-from app.docx_parts import NS, W_NS, has_leader, open_package, read_parts, shows_something, write_package
+from app.docx_parts import NS, W_NS, has_leader, open_package, read_parts, write_package
 from app.edits import blanks_span, label_span, number_span
 from app.fingerprint import extract_blocks
+from app.numbering import PART as NUMBERING_PART
+from app.numbering import Carrier, Numbering
 from app.rulebook_schema import ALLOWED_EDIT_OPS
 from app.watermark import apply_watermark
 
@@ -49,6 +51,7 @@ class FormValues:
 @dataclass
 class BodyResult:
     document_xml: bytes
+    numbering_xml: bytes      # the skin's lists and the packet's
     applied_edits: list[str]  # allowed-edit ops that really changed content (used by validate_out)
     skipped_ops: list[str]    # ids of rules whose op is not supported yet
 
@@ -151,6 +154,8 @@ def _collapse_blanks(p: etree._Element, from_: int, to: int) -> bool:
 class _Ctx:
     style_ids: set[str]
     spacing: dict[str, str]
+    numbering: Numbering  # the packet's lists
+    carrier: Carrier
     applied: set[str] = field(default_factory=set)
     skipped: list[str] = field(default_factory=list)
 
@@ -174,12 +179,9 @@ def _matching_rules(rules: list[dict], role: str):
                 return
 
 
-def _is_blank(p: etree._Element) -> bool:
-    return not _text(p).strip() and p.find(".//w:br", NS) is None and not shows_something(p)
-
-
-def _clean_paragraph(p: etree._Element, style: str | None, keep_next: bool, spacing: dict[str, str]) -> None:
-    """Strip Old's hand formatting; keep text, bold/italic and runs. Style comes from the rules."""
+def _clean_paragraph(p: etree._Element, style: str | None, keep_next: bool, ctx: _Ctx) -> None:
+    """Strip Old's hand formatting; keep text, bold/italic, runs and automatic numbers. Style comes from the rules."""
+    listed = {q: ctx.numbering.of(q) for q in p.iter(W + "p")}  # with the paragraphs of a text box inside it
     for bm in list(p.iter(W + "bookmarkStart", W + "bookmarkEnd")):
         bm.getparent().remove(bm)
     for rpr in p.iter(W + "rPr"):
@@ -199,9 +201,11 @@ def _clean_paragraph(p: etree._Element, style: str | None, keep_next: bool, spac
     ppr.extend(lines)  # Word wants borders and tabs here, before the spacing
     if not style:  # headings get their spacing from the style
         sp = etree.SubElement(ppr, W + "spacing")
-        for k, v in spacing.items():
+        for k, v in ctx.spacing.items():
             sp.set(W + k, v)
     p.insert(0, ppr)
+    for q, used in listed.items():
+        ctx.carrier.number(q, used)
 
 
 def _process_paragraph(p: etree._Element, role: str, rules: list[dict], ctx: _Ctx):
@@ -225,7 +229,7 @@ def _process_paragraph(p: etree._Element, role: str, rules: list[dict], ctx: _Ct
                 ctx.applied.add(op)
         else:
             ctx.skip(rule["id"])
-    _clean_paragraph(p, style, keep_next, ctx.spacing)
+    _clean_paragraph(p, style, keep_next, ctx)
     return columns
 
 
@@ -284,25 +288,28 @@ def _spacing_attrs(rulebook: dict) -> dict[str, str]:
 
 def build_body(input_docx: Path, rulebook: dict, skin_parts: dict[str, bytes]) -> BodyResult:
     """Build the output word/document.xml: the skin's page setup around the converted Old content."""
-    styles = etree.fromstring(skin_parts["word/styles.xml"])
-    ctx = _Ctx(
-        style_ids={s.get(W + "styleId") for s in styles.findall("w:style", NS)},
-        spacing=_spacing_attrs(rulebook),
-    )
     roles = {b.index: b.role for b in extract_blocks(input_docx)}
     rules = rulebook.get("rules", [])
 
     pkg = open_package(input_docx)
     try:
-        old_body = pkg.xml("word/document.xml").find("w:body", NS)
+        old_body, numbering = pkg.xml("word/document.xml").find("w:body", NS), Numbering.read(pkg)
     finally:
         pkg.close()
+
+    styles = etree.fromstring(skin_parts["word/styles.xml"])
+    ctx = _Ctx(
+        style_ids={s.get(W + "styleId") for s in styles.findall("w:style", NS)},
+        spacing=_spacing_attrs(rulebook),
+        numbering=numbering,
+        carrier=Carrier(numbering, skin_parts[NUMBERING_PART], styles),
+    )
 
     items: list[tuple] = []
     for i, el in enumerate(old_body):
         if el.tag == W + "p":
             role = roles.get(i)
-            if role is None or _is_blank(el):
+            if role is None:
                 continue  # spacer paragraph: no text, spacing comes from the skin's styles
             p = copy.deepcopy(el)
             columns = _process_paragraph(p, role, rules, ctx)
@@ -310,7 +317,7 @@ def build_body(input_docx: Path, rulebook: dict, skin_parts: dict[str, bytes]) -
         elif el.tag == W + "tbl":
             tbl = copy.deepcopy(el)
             for p in tbl.iter(W + "p"):
-                _clean_paragraph(p, None, False, ctx.spacing)
+                _clean_paragraph(p, None, False, ctx)
             items.append(("tbl", tbl, None))
 
     skin_root = etree.fromstring(skin_parts["word/document.xml"])
@@ -324,7 +331,7 @@ def build_body(input_docx: Path, rulebook: dict, skin_parts: dict[str, bytes]) -
 
     xml = etree.tostring(skin_root, xml_declaration=True, encoding="UTF-8", standalone=True)
     applied = sorted(ctx.applied & set(ALLOWED_EDIT_OPS))
-    return BodyResult(document_xml=xml, applied_edits=applied, skipped_ops=ctx.skipped)
+    return BodyResult(document_xml=xml, numbering_xml=ctx.carrier.xml(), applied_edits=applied, skipped_ops=ctx.skipped)
 
 
 def transform(input_docx: Path, rulebook: dict, form: FormValues, skin: Path, dest: Path) -> TransformResult:
@@ -332,5 +339,6 @@ def transform(input_docx: Path, rulebook: dict, form: FormValues, skin: Path, de
     parts = apply_watermark(parts, form.watermark, form.watermark_image)
     body = build_body(input_docx, rulebook, parts)
     parts["word/document.xml"] = body.document_xml
+    parts[NUMBERING_PART] = body.numbering_xml
     write_package(parts, dest)
     return TransformResult(output_path=dest, applied_edits=body.applied_edits, skipped_ops=body.skipped_ops)

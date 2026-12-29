@@ -127,6 +127,7 @@ app/
   docx_parts.py      Open a .docx package safely, expose parts (shared by validators)
   validate_in.py     Input validation (zip, XML, encryption, macros, size)
   features.py        What a packet has that cannot be kept yet, so that it is refused
+  numbering.py       Automatic numbers and bullets: reads them, and carries them into the result
   fingerprint.py     Structure fingerprint: ordered block roles, no text
   rulebook_schema.py Closed JSON schema and hard floors
   rulebook_store.py  JSON file store, versions, draft/approved status

@@ -1,7 +1,7 @@
 """What a packet contains that the conversion cannot keep yet.
 
 The result is built from the skin: the packet's paragraphs and tables move into it, but the parts they refer
-to (pictures, link addresses, numbering, notes, comments) and the packet's own page setup and headers do not.
+to (pictures, link addresses, notes, comments) and the packet's own page setup and headers do not.
 A packet that has any of these is refused with a list, never converted with something missing. When the
 transform learns to keep one of them, its line goes away here. Table of all features: docs/WORD_FEATURES.md.
 
@@ -40,7 +40,6 @@ def cannot_keep(docx: Path) -> list[str]:
         found = [
             _count(len(body.xpath(_PICTURE, namespaces=NS)), "picture"),
             _count(_links(body), "link"),
-            _count(_list_lines(body, _numbered_styles(pkg)), "automatically numbered or bulleted line"),
             _count(_number(body, "footnoteReference", "endnoteReference"), "footnote or endnote", "footnotes or endnotes"),
             _count(_number(body, "commentReference"), "comment"),
             _count(_number(body, "object"), "embedded object"),
@@ -82,37 +81,6 @@ def _other_references(body: etree._Element) -> int:
         if el.tag not in known and any(name.startswith("{%s}" % R_NS) for name in el.attrib)
         and not any(a.tag == W + "object" for a in el.iterancestors())
     )
-
-
-def _numbered_styles(pkg: Package) -> set[str]:
-    """Paragraph styles that number or bullet their lines, directly or through the style they are based on."""
-    if "word/styles.xml" not in pkg.names:
-        return set()
-    styles = {s.get(W + "styleId"): s for s in pkg.xml("word/styles.xml").findall("w:style", NS)}
-
-    def numbers(style_id: str | None, seen: tuple = ()) -> bool:
-        style = styles.get(style_id)
-        if style is None or style_id in seen:
-            return False
-        own = style.find("w:pPr/w:numPr/w:numId", NS)
-        if own is not None:
-            return own.get(W + "val") != "0"
-        parent = style.find("w:basedOn", NS)
-        return parent is not None and numbers(parent.get(W + "val"), (*seen, style_id))
-
-    return {style_id for style_id in styles if style_id and numbers(style_id)}
-
-
-def _list_lines(body: etree._Element, numbered_styles: set[str]) -> int:
-    """Empty ones count too: Word shows their number, and pupils write beside it."""
-    count = 0
-    for p in body.iter(W + "p"):
-        own, style = p.find("w:pPr/w:numPr/w:numId", NS), p.find("w:pPr/w:pStyle", NS)
-        if own is not None:
-            count += own.get(W + "val") != "0"  # 0 switches the style's numbering off
-        elif style is not None:
-            count += style.get(W + "val") in numbered_styles
-    return count
 
 
 def _own_header(pkg: Package, body: etree._Element) -> bool:

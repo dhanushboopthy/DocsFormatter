@@ -14,6 +14,7 @@ from pathlib import Path
 from lxml import etree
 
 from app.docx_parts import NS, W_NS, open_package, shows_something
+from app.numbering import Numbering
 
 W = "{%s}" % W_NS
 
@@ -68,7 +69,7 @@ def _classify_paragraph(f: dict, first_block: bool) -> str | None:
     if f["drawing"]:
         return "image"
     if not f["text"].strip():
-        return "plain_text" if f["shows"] else None
+        return "numbered_item" if f["counts"] else "plain_text" if f["shows"] else None
     style = (f["style"] or "").replace(" ", "").lower()
     size = f["font_pt"] or 0
     if style == "heading1":
@@ -79,7 +80,7 @@ def _classify_paragraph(f: dict, first_block: bool) -> str | None:
         return "section_heading"
     if f["bold"] and size == 13:
         return "directions"
-    if _NUMBERED.match(f["text"]):
+    if f["counts"] or _NUMBERED.match(f["text"]):
         return "numbered_item"
     return "plain_text"
 
@@ -88,7 +89,7 @@ def extract_blocks(docx: Path) -> list[Block]:
     """Parse word/document.xml into ordered blocks with a role each. Blank paragraphs are skipped."""
     pkg = open_package(docx)
     try:
-        body = pkg.xml("word/document.xml").find("w:body", NS)
+        body, numbering = pkg.xml("word/document.xml").find("w:body", NS), Numbering.read(pkg)
     finally:
         pkg.close()
 
@@ -96,6 +97,8 @@ def extract_blocks(docx: Path) -> list[Block]:
     for i, el in enumerate(body):
         if el.tag == W + "p":
             facts = _paragraph_facts(el)
+            facts["counts"] = numbering.counts(el)
+            facts["shows"] = facts["shows"] or numbering.of(el) is not None
             role = _classify_paragraph(facts, first_block=not blocks)
             if role is None:
                 continue

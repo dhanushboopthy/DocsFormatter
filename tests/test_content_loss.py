@@ -77,11 +77,6 @@ def convert(tmp_path, skin_path, monkeypatch):
 
 PICTURE = p('<w:r><w:drawing><wp:inline><a:blip r:embed="rId9"/></wp:inline></w:drawing></w:r>')
 OLD_PICTURE = p('<w:r><w:pict><v:shape id="a"><v:imagedata r:id="rId9"/></v:shape></w:pict></w:r>')
-NUMBERED = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="5"/></w:numPr>'
-STYLES = f"""<w:styles {NS}>
-<w:style w:type="paragraph" w:styleId="ListBase"><w:pPr>{NUMBERED}</w:pPr></w:style>
-<w:style w:type="paragraph" w:styleId="MyList"><w:basedOn w:val="ListBase"/></w:style>
-<w:style w:type="paragraph" w:styleId="Plain"/></w:styles>"""
 HEADER = f"<w:hdr {NS}><w:p>{t('Hill School. Copyright 2020')}</w:p></w:hdr>"
 HEADER_REF = '<w:sectPr><w:headerReference w:type="default" r:id="rId9"/></w:sectPr>'
 
@@ -94,10 +89,6 @@ REFUSED = {
                       rels=rel("rId9", "hyperlink", "https://example.com/", True)), "1 link"),
     "link inside": (dict(body=p(f'<w:hyperlink w:anchor="x">{t("See part 2")}</w:hyperlink>')), "1 link"),
     "cross-reference": (dict(body=p('<w:r><w:instrText> PAGEREF part2 \\h </w:instrText></w:r>' + t("3"))), "1 link"),
-    "numbered list": (dict(body=p(t("First"), NUMBERED) + p(t("Second"), NUMBERED)), "2 automatically numbered or bulleted lines"),
-    "empty numbered lines": (dict(body=p("", NUMBERED) * 3), "3 automatically numbered or bulleted lines"),  # to write on
-    "list by style": (dict(body=p(t("First"), '<w:pStyle w:val="MyList"/>'), parts={"word/styles.xml": STYLES}),
-                      "1 automatically numbered or bulleted line"),
     "footnote": (dict(body=p(t("Word") + '<w:r><w:footnoteReference w:id="2"/></w:r>')), "1 footnote or endnote"),
     "comment": (dict(body=p(t("Word") + '<w:r><w:commentReference w:id="0"/></w:r>')), "1 comment"),
     "header": (dict(body="", rels=rel("rId9", "header", "header1.xml"), parts={"word/header1.xml": HEADER}, sect=HEADER_REF),
@@ -125,8 +116,9 @@ def test_what_cannot_be_kept_is_refused_by_name(name, packet, convert):
 
 
 def test_everything_found_is_listed_together(packet, convert):
-    made = dict(body=PICTURE + p(t("First"), NUMBERED), rels=rel("rId9", "image", "media/a.png"), parts={"word/media/a.png": png(2, 2)})
-    with pytest.raises(pipeline.InvalidUpload, match="1 picture and 1 automatically numbered or bulleted line"):
+    note = p(t("Word") + '<w:r><w:footnoteReference w:id="2"/></w:r>')
+    made = dict(body=PICTURE + note, rels=rel("rId9", "image", "media/a.png"), parts={"word/media/a.png": png(2, 2)})
+    with pytest.raises(pipeline.InvalidUpload, match="1 picture and 1 footnote or endnote"):
         convert(packet(**made))
 
 
@@ -162,11 +154,6 @@ def test_a_page_number_in_the_header_is_no_reason_to_refuse(text, packet):
     path = packet("", rel("rId9", "footer", "footer1.xml"), {"word/footer1.xml": header},
                   '<w:sectPr><w:footerReference w:type="default" r:id="rId9"/></w:sectPr>')
     assert cannot_keep(path) == []
-
-
-def test_numbering_that_is_switched_off_is_no_list(packet):
-    off = '<w:pStyle w:val="MyList"/><w:numPr><w:numId w:val="0"/></w:numPr>'
-    assert cannot_keep(packet(p(t("Plain"), off), parts={"word/styles.xml": STYLES})) == []
 
 
 def test_both_samples_are_accepted(old_sample):

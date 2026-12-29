@@ -24,6 +24,7 @@ from lxml import etree
 from app.config import settings
 from app.docx_parts import NS, R_NS, W_NS, DocxError, open_package
 from app.edits import DEFAULT_COLLAPSE, apply_edits
+from app.numbering import signature
 from app.watermark import find_watermarks
 
 W = "{%s}" % W_NS
@@ -206,6 +207,13 @@ def check_order(input_docx: Path, output_docx: Path, applied_edits: list[str], r
     return []
 
 
+def check_lists(input_docx: Path, output_docx: Path) -> list[str]:
+    """Every automatic number and bullet is there, of the same kind, level and list, and there are no new ones."""
+    if signature(input_docx) != signature(output_docx):
+        return ["the automatic numbers or bullets of the output are not the same as in the original"]
+    return []
+
+
 def missing_old_text(input_docx: Path, output_docx: Path, applied_edits: list[str], rulebook: dict) -> list[str]:
     """Old paragraphs/cells that are neither in the output verbatim nor explained by a declared edit.
     Each output line can account for one Old line. For the reading order see check_order."""
@@ -318,6 +326,7 @@ def validate_output(input_docx: Path, output_docx: Path, applied_edits: list[str
             report.errors.append(f"{len(report.missing_text)} piece(s) of the original text are missing from the output")
         else:
             report.errors += check_order(input_docx, output_docx, applied_edits, rulebook)
+        report.errors += check_lists(input_docx, output_docx)
     if not report.errors and with_pages:
         _add_pages(report, input_docx, output_docx, work_dir)
     report.ok = not report.errors

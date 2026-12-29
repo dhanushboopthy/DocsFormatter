@@ -11,6 +11,7 @@ or the packet is refused with a message that names it. Tests: `tests/test_conten
 | Tables, with merged cells and tables inside tables | |
 | Headings | Get the look of the template |
 | Numbers typed by hand, such as `1.` | May change to `1)`, see below |
+| Automatic numbers and bullets, with their levels and restarts, also on empty lines | Compared on each result. A picture used as a bullet becomes the plain character |
 | Lines to write on: underscores, underlined spaces or tabs, tab leaders, borders | |
 | Formulas, checkbox symbols | |
 | Text boxes, shapes drawn in Word | |
@@ -30,7 +31,6 @@ or the packet is refused with a message that names it. Tests: `tests/test_conten
 |---|---|
 | Pictures, charts, embedded files | The file they point to does not move into the result |
 | Web links, links and references inside the document, tables of contents | The address or the target does not move |
-| Automatic numbers and bullets | The numbering is defined outside the text |
 | Footnotes, endnotes, comments | Stored outside the text |
 | A header or footer with words or a logo | The template's header and footer are used. The client must say which one counts |
 | Landscape pages, text in columns | The template's page setup is used |
