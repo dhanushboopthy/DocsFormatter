@@ -50,6 +50,22 @@ Then:
 Without storage for backups, leave out `--profile offsite` and set `OFFSITE_BACKUP=0`. The daily backup is then only on
 the server itself, and is lost with it.
 
+## Beside other apps
+When the server already has a web server on ports 80 and 443, ours cannot start there. The app then runs without it,
+reachable only from the server itself, and with a limit on the processors it may use.
+
+1. In `deploy/.env`, take the `#` away from `COMPOSE_FILE`, `APP_PORT` and `APP_CPUS`. All commands on this page then
+   work as they are. The port must be free: `ss -ltn | grep 8099` shows nothing.
+2. Start the app as above.
+3. **To try it without a web address,** open a tunnel from your own computer and visit `http://localhost:8099`:
+   `ssh -N -L 8099:127.0.0.1:8099 SERVER`. Nobody else can reach it.
+4. **To give it a web address,** copy `deploy/nginx.conf.example` to a file of its own, such as
+   `/etc/nginx/sites-available/packets`, set the address in it, and link it in `sites-enabled`. Then
+   `nginx -t && systemctl reload nginx`, and `certbot --nginx -d packets.example.com` for HTTPS. Do not reload when
+   `nginx -t` finds a mistake: it would concern every site on the server.
+
+On such a server, never run `docker system prune` or `docker image prune`: they also remove what belongs to others.
+
 ## When the alarm goes off
 Open `/healthz`. It names what is wrong:
 

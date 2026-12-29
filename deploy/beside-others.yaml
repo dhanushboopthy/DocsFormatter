@@ -1,0 +1,11 @@
+# For a server that already has a web server and other apps: docs/SERVER.md, "Beside other apps".
+# Used together with compose.yaml, by this line in deploy/.env:  COMPOSE_FILE=compose.yaml:beside-others.yaml
+services:
+  app:
+    ports:
+      # Only this server itself can reach it: its web server, or someone with an SSH tunnel.
+      - 127.0.0.1:${APP_PORT:-8099}:8000
+    cpus: ${APP_CPUS:-1.5}  # a conversion uses all it can get, and the other apps need some too
+
+  proxy:  # the web server that is there already does this work
+    profiles: [own-proxy]
