@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import account_routes, accounts, batches, packets, pipeline, subjects, weeks, worker
+from app import account_routes, accounts, backup, batches, health, packets, pipeline, subjects, weeks, worker
 from app.config import settings
 from app.jobs import Job, State, create_job, delete_job, purge_old, save_job
 from app.security import guard
@@ -44,6 +44,10 @@ async def _purge_forever() -> None:
             await asyncio.to_thread(packets.purge, settings.history_days)
         except (OSError, sqlite3.Error):
             log.exception("clean-up failed")  # try again next hour
+        try:  # on its own, so that a failed clean-up does not cost a backup
+            await asyncio.to_thread(backup.daily)
+        except (OSError, sqlite3.Error):
+            log.exception("backup failed")  # try again next hour; after two days /healthz raises the alarm
         await asyncio.sleep(PURGE_EVERY_S)
 
 
@@ -154,11 +158,8 @@ def _read_watermark(upload: UploadFile | None) -> tuple[bytes, ImageInfo | None,
 
 @app.get("/healthz")
 def healthz() -> JSONResponse:
-    """503 when a conversion could not work: no skin file, or page checks on without LibreOffice."""
-    checks = {
-        "skin": settings.skin_path.exists(),
-        "libreoffice": not settings.check_pages or shutil.which("soffice") is not None,
-    }
+    """503 when something needs a person: see app/health.py."""
+    checks = health.checks()
     ok = all(checks.values())
     return JSONResponse({"ok": ok, "ai_mock": settings.ai_mock, "checks": checks}, status_code=200 if ok else 503)
 

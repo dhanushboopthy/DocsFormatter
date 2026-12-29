@@ -1,7 +1,7 @@
 """Send one packet through a running server and check the result: python scripts/try_server.py URL PACKET.docx
 
 For a server without accounts (SIGN_IN=0) and a packet with a saved layout. The automatic tests use it to see
-that the finished image really converts, with the LibreOffice inside it.
+that the finished image really converts, with the LibreOffice inside it. See also try_setup.py.
 """
 
 import sys
@@ -13,28 +13,33 @@ import httpx
 WAIT_S = 180
 
 
+def convert(client: httpx.Client, packet: Path) -> str:
+    """Upload, wait, download. Returns a line about the result; ends the program if something is wrong."""
+    answer = client.post("/api/jobs", data={"level": "D", "subject": "ELA", "week": "1"},
+                         files={"file": (packet.name, packet.read_bytes())})
+    if answer.status_code != 200:
+        sys.exit(f"The upload was refused: {answer.text}")
+    job, end = answer.json(), time.monotonic() + WAIT_S
+    while job["working"]:
+        if time.monotonic() > end:
+            sys.exit(f"Not finished after {WAIT_S} seconds.")
+        time.sleep(1)
+        job = client.get(f"/api/jobs/{job['id']}").json()
+    if job["state"] != "OUTPUT_VALIDATED" or not all(job["downloads"].values()):
+        sys.exit(f"The packet was not converted: {job['state']} {job['messages']}")
+    for kind, start in (("docx", b"PK"), ("pdf", b"%PDF")):
+        if not client.get(job["downloads"][kind]).content.startswith(start):
+            sys.exit(f"The {kind} file is not right.")
+    report = job["report"]
+    return f"Converted: {report['old_pages']} pages before, {report['new_pages']} after."
+
+
 def main(url: str, packet: Path) -> str:
     with httpx.Client(base_url=url, timeout=30, verify=url.startswith("https:")) as client:  # plain http has no certificate
         health = client.get("/healthz")
         if health.status_code != 200:
             sys.exit(f"The server is not ready: {health.text}")
-        answer = client.post("/api/jobs", data={"level": "D", "subject": "ELA", "week": "1"},
-                             files={"file": (packet.name, packet.read_bytes())})
-        if answer.status_code != 200:
-            sys.exit(f"The upload was refused: {answer.text}")
-        job, end = answer.json(), time.monotonic() + WAIT_S
-        while job["working"]:
-            if time.monotonic() > end:
-                sys.exit(f"Not finished after {WAIT_S} seconds.")
-            time.sleep(1)
-            job = client.get(f"/api/jobs/{job['id']}").json()
-        if job["state"] != "OUTPUT_VALIDATED" or not all(job["downloads"].values()):
-            sys.exit(f"The packet was not converted: {job['state']} {job['messages']}")
-        for kind, start in (("docx", b"PK"), ("pdf", b"%PDF")):
-            if not client.get(job["downloads"][kind]).content.startswith(start):
-                sys.exit(f"The {kind} file is not right.")
-        report = job["report"]
-        return f"Converted: {report['old_pages']} pages before, {report['new_pages']} after."
+        return convert(client, packet)
 
 
 if __name__ == "__main__":

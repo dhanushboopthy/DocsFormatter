@@ -15,6 +15,7 @@ approves it, and it is saved for all future packets with that layout.
 | [docs/DESIGN.md](docs/DESIGN.md) | Requirements, decision log, architecture, flows, modules, validation, privacy, tests, build plan |
 | [docs/RULEBOOK_SPEC.md](docs/RULEBOOK_SPEC.md) | Rulebook JSON format, operation list, hard floors, allowed-edit rules |
 | [docs/WORD_FEATURES.md](docs/WORD_FEATURES.md) | What is kept, changed or refused in a packet |
+| [docs/SERVER.md](docs/SERVER.md) | Putting the app on a server: HTTPS, backups, the alarm, new versions |
 | [docs/SAMPLE_ANALYSIS.md](docs/SAMPLE_ANALYSIS.md) | Evidence from the Old vs New sample pair |
 | [docs/OPEN_QUESTIONS.md](docs/OPEN_QUESTIONS.md) | What we still need from the client |
 | [docs/REVIEW_NOTES.md](docs/REVIEW_NOTES.md) | Engineering review findings and the decisions D1 to D6 |
@@ -60,10 +61,12 @@ a release.
   sign-in. There is no public sign-up and no reset by email.
 - An admin who is locked out gets a new temporary password on the server: `python -m app.accounts reset EMAIL`.
   This also enables a disabled account.
-- Passwords have at least 15 characters. Ten failed tries lock sign-in for that email for 15 minutes. A session
-  ends after 8 hours, or 2 hours unused.
-- Someone who knows a person's email can keep that lock going by guessing. People already signed in are not
-  affected. On a server, also limit sign-in attempts per address in the HTTPS proxy.
+- Passwords have at least 15 characters. A session ends after 8 hours, or 2 hours unused.
+- After ten failed tries for an email, sign-in to it is blocked for 15 minutes, but only from the internet line they
+  came from: a stranger who guesses does not lock the person out. One line gets 50 failed tries for all emails
+  together, and one email 100 from everywhere. The addresses are forgotten within about an hour.
+- Behind an HTTPS proxy, the app must be told which proxy to believe (`FORWARDED_ALLOW_IPS`), as `deploy/` does.
+  Otherwise everyone seems to come from one address, and the ten tries count for all lines together.
 - **My packets** keeps names and dates for 90 days (`HISTORY_DAYS`), longer than the files.
 - Accounts, sessions and history are in `var/app.db` (SQLite).
 
@@ -93,8 +96,8 @@ curl http://127.0.0.1:8000/healthz    # 503 names what is missing
 docker exec packet-formatter python -m app.accounts add you@example.com "Your Name" --admin
 ```
 
-Before anyone else can reach it, put an HTTPS proxy in front: browsers refuse the sign-in cookie over plain
-http, except on your own computer. In the container, uploads and results are deleted 24 hours after last use
+This is for your own computer. **For a server, use `deploy/` instead**, with HTTPS, backups and an alarm:
+[docs/SERVER.md](docs/SERVER.md). Browsers refuse the sign-in cookie over plain http from anywhere else. In the container, uploads and results are deleted 24 hours after last use
 (`JOB_TTL_HOURS`); run directly on your computer, they are kept. Saved layouts, typed
 subjects and the file names used for week suggestions are kept.
 
@@ -125,6 +128,8 @@ app/
   account_routes.py  Sign-in, own password, "My packets" and the admin page
   packets.py         Lists of packets: history and batches
   db.py              SQLite file for accounts, sessions and history
+  backup.py          The daily backup, and putting one back
+  health.py          What /healthz checks, so that a monitoring service can raise the alarm
   config.py          Settings (env vars, limits, floors)
   jobs.py            Per-job working directory and state (job.json)
   pipeline.py        Runs one upload: validate, fingerprint, rulebook, transform, validate output

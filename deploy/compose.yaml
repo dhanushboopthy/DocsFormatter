@@ -1,0 +1,64 @@
+# The app on a server: docs/SERVER.md has the steps. Settings come from deploy/.env (see deploy/env.example).
+name: packet-formatter
+
+x-usual: &usual
+  restart: unless-stopped  # also after the server itself restarts
+  security_opt: ["no-new-privileges:true"]
+  logging:  # Docker would otherwise keep every line until the disk is full
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+services:
+  app:
+    <<: *usual
+    build: ..
+    image: packet-formatter
+    cap_drop: [ALL]
+    mem_limit: ${APP_MEMORY:-3g}  # a conversion that needs more is stopped, not the whole server
+    environment:
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-}
+      AI_MOCK: ${AI_MOCK:-0}
+      WORKERS: ${WORKERS:-1}
+      OFFSITE_BACKUP: ${OFFSITE_BACKUP:-0}
+      # Only the proxy below can reach the app, so the visitor's address that it passes on can be believed.
+      FORWARDED_ALLOW_IPS: "*"
+    volumes:
+      - data:/srv/var
+      - rulebooks:/srv/rulebooks
+      - ${SKIN_FOLDER:-../skin}:/srv/skin:ro
+
+  proxy:  # gets and renews the HTTPS certificate by itself
+    <<: *usual
+    image: caddy:2.11.9
+    depends_on: [app]
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in deploy/.env, such as packets.example.com}
+    ports:
+      - ${HTTP_PORT:-80}:80
+      - ${HTTPS_PORT:-443}:443
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+
+  offsite:  # started only with: docker compose --profile offsite up -d
+    <<: *usual
+    image: restic/restic:0.20.0
+    profiles: [offsite]
+    depends_on: [app]
+    environment:
+      RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:-}
+      RESTIC_PASSWORD: ${RESTIC_PASSWORD:-}
+      AWS_ACCESS_KEY_ID: ${STORAGE_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${STORAGE_KEY:-}
+    entrypoint: ["/bin/sh", "/offsite.sh"]
+    volumes:
+      - ./offsite.sh:/offsite.sh:ro
+      - data:/srv/var
+      - offsite-cache:/root/.cache/restic
+
+volumes:
+  data:
+  rulebooks:
+  certificates:
+  offsite-cache:
