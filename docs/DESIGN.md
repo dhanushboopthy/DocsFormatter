@@ -21,8 +21,9 @@ not to harden it.
 | `AI_MOCK=1` for development | Persistence beyond JSON files, auth, deployment |
 
 **Added since, for client demos** (this overrides the table and later "not handled" notes): upload and unpacked
-size limits, entry-count limit, no XML entities or DOCTYPEs, deletion of jobs after `JOB_TTL_HOURS`, optional
-sign-in (`APP_USERS`), and a container image. Still out: individual accounts, AI backoff, concurrent edits of one job.
+size limits, entry-count limit, no XML entities or DOCTYPEs, deletion of jobs after `JOB_TTL_HOURS`, and a
+container image. **Added for production:** individual accounts, an admin page and packet history in SQLite (see
+Accounts in the README). Still out: AI backoff, concurrent edits of one job.
 
 Build order is in [POC_STORY.md](POC_STORY.md) (8 pieces, test-first, one commit each).
 
@@ -272,7 +273,14 @@ See [RULEBOOK_SPEC.md](RULEBOOK_SPEC.md).
 | `POST /api/jobs/{id}/output/approve` | Promote DRAFT to APPROVED |
 | `GET /api/jobs/{id}/output.docx` | Download |
 | `GET /api/jobs/{id}/output.pdf` | LibreOffice render for viewing |
-| `GET /healthz` | Liveness |
+| `POST /api/sign-in`, `POST /api/sign-out`, `GET /api/me`, `POST /api/password` | Session cookie and own password |
+| `GET /api/packets` | The person's own packet history |
+| `GET`, `POST /api/admin/people`; `POST /api/admin/people/{id}` and `/{id}/reset` | Admin: list, add, disable or enable, new temporary password |
+| `GET /api/admin/layouts`; `POST /api/admin/layouts/{id}` | Admin: list saved layouts, switch one on or off |
+| `GET /healthz` | Health check, open to everyone |
+
+Everything except signing in, the health check and the static files needs a signed-in person (401). Someone
+else's job answers 404, also to an admin.
 
 ## 11. Failure modes
 

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Manage - ELA Packet Formatter</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="appbar">
+    <img src="/static/icon.svg" alt="" width="24" height="24">
+    <h1>ELA Packet Formatter</h1>
+    <a class="button appbar-action" href="/">Back to packets</a>
+    <div id="account" class="account" hidden>
+      <span id="person"></span>
+      <button id="sign-out" type="button" class="appbar-action">Sign out</button>
+    </div>
+  </header>
+
+  <main>
+    <p id="status" class="message" role="status"></p>
+
+    <section class="card">
+      <h2>People</h2>
+      <p class="lead">Each person sees only their own packets. Saved layouts are shared by everyone.</p>
+      <div id="temporary" class="callout" role="status" hidden>
+        <p>Temporary password for <strong id="temporary-for"></strong>: <code id="temporary-password"></code><br>
+          Pass it on now, as it is not shown again. They choose their own when they first sign in.</p>
+        <button id="copy" type="button" class="secondary">Copy</button>
+      </div>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Name</th><th>Email</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody id="people"></tbody>
+        </table>
+      </div>
+      <h3>Add a person</h3>
+      <form id="add-form" class="row">
+        <label>Name <input type="text" name="name" maxlength="80" autocomplete="off" required></label>
+        <label>Email <input type="email" name="email" maxlength="254" autocomplete="off" required></label>
+        <div class="add-end">
+          <label class="check"><input type="checkbox" name="is_admin"> Admin</label>
+          <button type="submit">Add person</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2>Saved layouts</h2>
+      <p class="lead">Packets with a saved layout convert without a review. Switch one off if it gives poor results:
+        the next packet with that layout is reviewed as new.</p>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Layout</th><th>Contains</th><th>Saved</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody id="layouts"></tbody>
+        </table>
+      </div>
+      <p id="no-layouts" class="hint" hidden>No saved layouts yet. One appears here when someone saves a new layout.</p>
+    </section>
+  </main>
+  <script src="/static/admin.js" type="module"></script>
+</body>
+</html>

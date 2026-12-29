@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in - ELA Packet Formatter</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="appbar">
+    <img src="/static/icon.svg" alt="" width="24" height="24">
+    <h1>ELA Packet Formatter</h1>
+  </header>
+
+  <main class="narrow">
+    <section id="step-sign-in" class="card" hidden>
+      <h2>Sign in</h2>
+      <form id="sign-in-form" class="stack">
+        <label>Email
+          <input type="email" name="email" autocomplete="username" maxlength="254" required>
+        </label>
+        <label>Password
+          <input type="password" name="password" autocomplete="current-password" maxlength="128" required>
+        </label>
+        <p id="sign-in-error" class="message error" role="alert"></p>
+        <button type="submit">Sign in</button>
+      </form>
+      <p class="hint after">No account, or forgot your password? Ask the person who manages this app.</p>
+    </section>
+
+    <section id="step-password" class="card" hidden>
+      <h2>Choose your own password</h2>
+      <p class="lead">Your temporary password works only once. Use at least 15 characters. A few unrelated words are easy to remember.</p>
+      <form id="password-form" class="stack">
+        <input type="email" name="email" autocomplete="username" hidden>
+        <label>Temporary password
+          <input type="password" name="current" autocomplete="current-password" maxlength="128" required>
+        </label>
+        <label>New password
+          <input type="password" name="new" autocomplete="new-password" minlength="15" maxlength="128" required>
+        </label>
+        <label>New password again
+          <input type="password" name="again" autocomplete="new-password" maxlength="128" required>
+        </label>
+        <p id="password-error" class="message error" role="alert"></p>
+        <button type="submit">Save and continue</button>
+      </form>
+    </section>
+  </main>
+  <script src="/static/sign-in.js" type="module"></script>
+</body>
+</html>

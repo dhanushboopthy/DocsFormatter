@@ -32,6 +32,6 @@ Update the Status column as items close.
 - One real sample pair; block-role heuristics tuned on two examples only.
 - LibreOffice page counts are approximate compared with Word.
 - Stack, JSON-file storage and the floors are assumptions until confirmed.
-- Demo stage: upload limits, safe XML parsing, 24-hour clean-up and an optional shared sign-in are in place.
-  Still missing: individual accounts, AI retry/backoff, handling of two people acting on one job at once.
+- Upload limits, safe XML parsing, 24-hour clean-up on a server and individual accounts are in place.
+  Still missing: AI retry/backoff, handling of two requests acting on one job at once.
 - The allowed-edit list is a guess (B2) and the second example is synthetic (B1).
