@@ -89,6 +89,9 @@ def _convert(job: Job, rulebook: dict) -> None:
             input_path, output, result.applied_edits, rulebook, job.form, job.dir / "work",
             with_pages=settings.check_pages,
         )
+        if result.skipped_ops:
+            out_report.warnings.append(f"{len(result.skipped_ops)} formatting rule(s) of this saved layout cannot be "
+                                       "carried out yet, so the result may look different from what was planned.")
     except Exception:  # a crash becomes a failed job with a message, not a server error
         log.exception("conversion failed for job %s", job.id)
         job.result = None

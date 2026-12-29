@@ -21,8 +21,9 @@ or the packet is refused with a message that names it. Tests: `tests/test_conten
 | Feature | What happens |
 |---|---|
 | `Directions:` labels, `1.`, three blanks in a row | Removed, changed to `1)`, cut to one. The client has not confirmed these |
-| Fonts, sizes, colours, highlighting, alignment, spacing | Replaced by the template's |
-| Page size and margins | The template's: US Letter, 1 inch |
+| Fonts, colours, highlighting, alignment | Replaced by the template's |
+| Text size, margins, spacing | As the layout says. Headings keep the size of their style. Smallest: 11 pt and 0.5 inch |
+| Page size | US Letter |
 | Empty lines, and section breaks between ordinary pages | Removed |
 | A page number in the header or footer | Replaced by the template's own |
 

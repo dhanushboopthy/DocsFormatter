@@ -36,7 +36,8 @@ XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 
 # Run formatting that fights the skin's styles; bold / italic / underline are kept.
 _STRIP_RUN_FORMAT = {"rFonts", "sz", "szCs", "color", "shd", "highlight", "lang", "kern", "position"}
-_TEXT_WIDTH_TWIPS = 9360  # 6.5 inch of text width on a letter page with 1 inch margins
+_AFTER_SIZE = {"highlight", "u", "effect", "bdr", "shd", "fitText", "vertAlign", "rtl", "cs", "em", "lang",
+               "eastAsianLayout", "specVanish", "oMath"}
 
 
 @dataclass(frozen=True)
@@ -154,6 +155,7 @@ def _collapse_blanks(p: etree._Element, from_: int, to: int) -> bool:
 class _Ctx:
     style_ids: set[str]
     spacing: dict[str, str]
+    text_size: str | None  # in half points; None = as in the skin
     numbering: Numbering  # the packet's lists
     carrier: Carrier
     applied: set[str] = field(default_factory=set)
@@ -204,8 +206,27 @@ def _clean_paragraph(p: etree._Element, style: str | None, keep_next: bool, ctx:
         for k, v in ctx.spacing.items():
             sp.set(W + k, v)
     p.insert(0, ppr)
+    if ctx.text_size and not style:  # headings have the size of their style
+        for r in p.iter(W + "r"):
+            rpr = r.find("w:rPr", NS)
+            if rpr is None:
+                rpr = etree.Element(W + "rPr")
+                r.insert(0, rpr)
+            _set_size(rpr, ctx.text_size)
+        _set_size(etree.SubElement(ppr, W + "rPr"), ctx.text_size)  # an automatic number has the size of its line's end
     for q, used in listed.items():
         ctx.carrier.number(q, used)
+
+
+def _set_size(rpr: etree._Element, half_points: str) -> None:
+    later = next((e for e in rpr if etree.QName(e).localname in _AFTER_SIZE), None)  # Word wants a fixed order
+    for name in ("sz", "szCs"):
+        el = etree.Element(W + name)
+        el.set(W + "val", half_points)
+        if later is None:
+            rpr.append(el)
+        else:
+            later.addprevious(el)
 
 
 def _process_paragraph(p: etree._Element, role: str, rules: list[dict], ctx: _Ctx):
@@ -233,7 +254,7 @@ def _process_paragraph(p: etree._Element, role: str, rules: list[dict], ctx: _Ct
     return columns
 
 
-def _grid_table(paragraphs: list[etree._Element], columns: int) -> etree._Element:
+def _grid_table(paragraphs: list[etree._Element], columns: int, width: int) -> etree._Element:
     """Borderless table, filled row by row so reading order is kept; last row padded."""
     tbl = etree.Element(W + "tbl")
     tbl_pr = etree.SubElement(tbl, W + "tblPr")
@@ -242,7 +263,7 @@ def _grid_table(paragraphs: list[etree._Element], columns: int) -> etree._Elemen
     tbl_w.set(W + "type", "pct")
     grid = etree.SubElement(tbl, W + "tblGrid")
     for _ in range(columns):
-        etree.SubElement(grid, W + "gridCol").set(W + "w", str(_TEXT_WIDTH_TWIPS // columns))
+        etree.SubElement(grid, W + "gridCol").set(W + "w", str(width // columns))
     for i in range(0, len(paragraphs), columns):
         tr = etree.SubElement(tbl, W + "tr")
         row = paragraphs[i:i + columns]
@@ -255,7 +276,7 @@ def _grid_table(paragraphs: list[etree._Element], columns: int) -> etree._Elemen
     return tbl
 
 
-def _group_side_by_side(items: list[tuple]) -> list[etree._Element]:
+def _group_side_by_side(items: list[tuple], width: int) -> list[etree._Element]:
     """items: ('p', element, columns|None) or ('tbl', element, None). Runs of 2+ paragraphs that
     share a column count become one table; everything else is emitted as is."""
     out: list[etree._Element] = []
@@ -267,7 +288,7 @@ def _group_side_by_side(items: list[tuple]) -> list[etree._Element]:
             while j < len(items) and items[j][0] == "p" and items[j][2] == columns:
                 j += 1
             if j - i >= 2:
-                out.append(_grid_table([it[1] for it in items[i:j]], columns))
+                out.append(_grid_table([it[1] for it in items[i:j]], columns, width))
                 i = j
                 continue
         out.append(el)
@@ -286,6 +307,23 @@ def _spacing_attrs(rulebook: dict) -> dict[str, str]:
     }
 
 
+def _text_size(rulebook: dict, styles: etree._Element) -> str | None:
+    """The layout's text size in half points, or None when the skin's text has that size already."""
+    size = rulebook.get("layout", {}).get("body_font", {}).get("size_pt")
+    normal = styles.find("w:style[@w:styleId='Normal']/w:rPr/w:sz", NS)
+    wanted = None if size is None else str(round(size * 2))
+    return None if normal is not None and normal.get(W + "val") == wanted else wanted
+
+
+def _set_margins(sect: etree._Element, rulebook: dict) -> int:
+    """Give the page the layout's margins. Returns the width left for text, in twentieths of a point."""
+    margins = sect.find("w:pgMar", NS)
+    for side, inches in rulebook.get("layout", {}).get("page", {}).get("margins_in", {}).items():
+        if side in ("top", "right", "bottom", "left"):
+            margins.set(W + side, str(round(inches * 1440)))
+    return int(sect.find("w:pgSz", NS).get(W + "w")) - int(margins.get(W + "left")) - int(margins.get(W + "right"))
+
+
 def build_body(input_docx: Path, rulebook: dict, skin_parts: dict[str, bytes]) -> BodyResult:
     """Build the output word/document.xml: the skin's page setup around the converted Old content."""
     roles = {b.index: b.role for b in extract_blocks(input_docx)}
@@ -301,6 +339,7 @@ def build_body(input_docx: Path, rulebook: dict, skin_parts: dict[str, bytes]) -
     ctx = _Ctx(
         style_ids={s.get(W + "styleId") for s in styles.findall("w:style", NS)},
         spacing=_spacing_attrs(rulebook),
+        text_size=_text_size(rulebook, styles),
         numbering=numbering,
         carrier=Carrier(numbering, skin_parts[NUMBERING_PART], styles),
     )
@@ -326,7 +365,7 @@ def build_body(input_docx: Path, rulebook: dict, skin_parts: dict[str, bytes]) -
     for child in list(skin_body):
         if child is not sect:
             skin_body.remove(child)
-    for el in _group_side_by_side(items):
+    for el in _group_side_by_side(items, _set_margins(sect, rulebook)):
         sect.addprevious(el)
 
     xml = etree.tostring(skin_root, xml_declaration=True, encoding="UTF-8", standalone=True)

@@ -18,8 +18,15 @@ OPS: tuple[str, ...] = (
     "drop_label", "collapse_repeated_blanks", "insert_answer_line", "reorder",
 )
 
+# The ones the transform can carry out. The AI is only offered these. A saved rulebook may hold others from
+# before; they are skipped, and the result says so.
+WORKING_OPS: tuple[str, ...] = (
+    "set_paragraph_style", "keep_with_next", "side_by_side", "renumber", "drop_label", "collapse_repeated_blanks",
+)
+
 # Ops that change content shape. They must be listed in rulebook["allowed_edits"] (decision D2).
 ALLOWED_EDIT_OPS: tuple[str, ...] = ("renumber", "drop_label", "collapse_repeated_blanks", "reorder")
+WORKING_EDIT_OPS: tuple[str, ...] = tuple(op for op in ALLOWED_EDIT_OPS if op in WORKING_OPS)
 
 TOP_KEYS = {
     "rulebook_id", "version", "status", "created_by", "fingerprint",

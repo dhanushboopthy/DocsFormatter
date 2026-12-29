@@ -7,7 +7,7 @@ from builders import doc, p, para, run, tbl
 
 from app.ai_client import ALLOWED_STYLE_IDS, build_metadata
 from app.fingerprint import ROLES, build_fingerprint, extract_blocks
-from app.rulebook_schema import OPS
+from app.rulebook_schema import OPS, WORKING_OPS
 
 # The documented shape of the metadata: these keys are fixed by the code, never by the document.
 ALLOWED_KEYS = {
@@ -88,6 +88,6 @@ def test_metadata_describes_the_structure(old_sample):
     assert sum(meta["role_counts"].values()) == len(blocks)
     assert meta["tables"] == [{"rows": 6, "columns": 4}, {"rows": 9, "columns": 3}]
     assert 16.0 in meta["font_sizes_pt"]["section_heading"]
-    assert meta["allowed_ops"] == list(OPS)
+    assert meta["allowed_ops"] == list(WORKING_OPS)
     assert meta["floors"]["font_min_pt"] == 11.0
     assert meta["fingerprint_hash"] == fp.hash
