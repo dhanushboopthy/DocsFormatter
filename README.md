@@ -84,6 +84,21 @@ http, except on your own computer. In the container, uploads and results are del
 (`JOB_TTL_HOURS`); run directly on your computer, they are kept. Saved layouts, typed
 subjects and the file names used for week suggestions are kept.
 
+## Checking a folder of real packets
+
+```bash
+python scripts/check_packets.py ~/packets    # results go to ~/packets-checked
+```
+
+Converts every packet in the folder and writes the results with `report.csv`: passed or failed, new or saved layout,
+pages before and after, and any missing text. Open each result in Word and fill in the last two columns, as only a
+person can say whether it looks right.
+
+- Keep the folder outside this project. The report and the results hold client text.
+- Put the level and week in the file or folder name, such as `Level B/Week 3 prefixes.docx`.
+- Finished versions made by hand go in a subfolder called `finished`, under the same file name, to compare page counts.
+- New layouts are planned by the AI set in `.env`. With `AI_MOCK=0` each new layout is a paid request.
+
 ## Layout
 
 ```

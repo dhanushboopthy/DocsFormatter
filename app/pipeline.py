@@ -46,6 +46,7 @@ def _report_dict(report: OutputReport) -> dict:
         "ok": report.ok,
         "errors": report.errors,
         "warnings": report.warnings,
+        "missing_text": report.missing_text,
         "old_pages": report.old_pages,
         "new_pages": report.new_pages,
         "page_reduction": report.page_reduction,
