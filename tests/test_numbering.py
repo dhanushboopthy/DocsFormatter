@@ -35,12 +35,14 @@ NUMBERING = f"""<w:numbering {XMLNS}>
 <w:num w:numId="5"><w:abstractNumId w:val="3"/></w:num>
 </w:numbering>"""
 STYLES = f"""<w:styles {XMLNS}>
-<w:style w:type="paragraph" w:styleId="Base"><w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr></w:style>
-<w:style w:type="paragraph" w:styleId="Child"><w:basedOn w:val="Base"/></w:style>
-<w:style w:type="paragraph" w:styleId="Roman"><w:pPr><w:numPr><w:numId w:val="3"/></w:numPr></w:pPr></w:style>
-<w:style w:type="numbering" w:styleId="Linked"><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style>
+<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+<w:style w:type="paragraph" w:customStyle="1" w:styleId="Base"><w:name w:val="Base"/><w:basedOn w:val="Normal"/><w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr></w:style>
+<w:style w:type="paragraph" w:customStyle="1" w:styleId="Child"><w:name w:val="Child"/><w:basedOn w:val="Base"/></w:style>
+<w:style w:type="paragraph" w:customStyle="1" w:styleId="Roman"><w:name w:val="Roman"/><w:basedOn w:val="Normal"/><w:pPr><w:numPr><w:numId w:val="3"/></w:numPr></w:pPr></w:style>
+<w:style w:type="numbering" w:customStyle="1" w:styleId="Linked"><w:name w:val="Linked"/><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style>
 </w:styles>"""
-# Declared and linked as in a file from Word: LibreOffice ignores parts that are only lying in the package.
+# Named, declared and linked as in a file from Word: LibreOffice goes by the names of styles, and ignores parts that
+# are only lying in the package.
 RELS = rel("rId1", "numbering", "numbering.xml") + rel("rId2", "styles", "styles.xml")
 _KINDS = "".join(
     f'<Override PartName="/word/{part}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.{part}+xml"/>'
