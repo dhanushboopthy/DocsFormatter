@@ -3,7 +3,7 @@
 // the preview HTML (ours, escaped) is shown in a sandboxed iframe.
 
 import { $, api, badge, postJson, request, show, showPerson } from "./api.js";
-import { chooseFiles, chosenFiles, closeBatch, missingWeek, openBatch, sendBatch, setTools } from "./batch.js";
+import { chooseFiles, chosenFiles, closeBatch, deleteButton, missingWeek, openBatch, sendBatch, setTools } from "./batch.js";
 
 const OUTPUT_STATES = ["OUTPUT_VALIDATED", "DELIVERED"];
 const RETRY_STATES = ["VALIDATED", "FINGERPRINTED", "REJECTED"];  // uploaded, but neither planned nor converted
@@ -442,6 +442,7 @@ async function loadOptions() {
 setTools({
   download: (id) => openFile(id, "docx"),
   status: setStatus,
+  leave: () => $("start-over").click(),
   enter() {
     view += 1;
     busy(false);  // an action of the packet just left may have switched the buttons off
@@ -503,6 +504,14 @@ function packetItem(p) {
     button.setAttribute("aria-label", `${act[0]} ${name.textContent}`);
     button.addEventListener("click", act[1]);
     li.append(button);
+  }
+  if (!p.working) {
+    li.append(deleteButton(p, async (deleted) => {
+      if (job && job.id === p.id) $("start-over").click();  // its message and "Try again" are above the list
+      await loadPackets();
+      setStatus(`"${deleted}" is deleted.`);
+      $("my-packets").querySelector("h2").focus();  // the button that had the focus is gone
+    }));
   }
   return li;
 }

@@ -91,7 +91,7 @@ def test_my_packets_lists_opens_and_downloads(page, old_sample):
     expect(item).to_contain_text("Level D, ELA, Week 1")
     expect(item).to_contain_text("Ready")
     with page.expect_download():
-        item.get_by_role("button").click()
+        item.get_by_role("button", name="Download").click()
     item.get_by_role("link").click()
     expect(page.locator("#step-output")).to_be_visible()
 
@@ -99,6 +99,29 @@ def test_my_packets_lists_opens_and_downloads(page, old_sample):
     page.click("#start-over")
     expect(item).to_contain_text("Files deleted")
     expect(item.get_by_role("link")).to_have_count(0)
+    item.get_by_role("button", name="Remove from the list").click()  # nothing to ask: there are no files
+    expect(item).to_have_count(0)
+
+
+def test_a_document_is_deleted_after_asking(page, old_sample):
+    add()
+    page.reload()
+    sign_in(page)
+    upload(page, old_sample, level="D", week="1")
+    expect(page.locator("#step-output")).to_be_visible()
+    page.click("#start-over")
+    asked = []
+    page.once("dialog", lambda d: (asked.append(d.message), d.dismiss()))
+    delete = page.locator("#packet-list").get_by_role("button", name="Delete")
+    delete.click()
+    expect(page.locator("#packet-list li")).to_have_count(1)
+    assert "cannot be undone" in asked[0]
+    page.once("dialog", lambda d: d.accept())
+    delete.click()
+    expect(page.locator("#packet-list li")).to_have_count(0)
+    expect(page.locator("#no-packets")).to_be_visible()
+    expect(page.locator("#upload-status")).to_contain_text("is deleted.")
+    assert not list(settings.jobs_dir.iterdir())
 
 
 def test_one_word_for_a_document_and_the_way_around(page):

@@ -1,7 +1,7 @@
 """Orchestration for one upload.
 
 Known layout:   validate -> fingerprint -> approved rulebook -> transform -> validate output.
-Unknown layout: validate -> fingerprint -> AI draft (kept in the job only) -> preview (+ chat) ->
+Unknown layout: validate -> fingerprint -> draft by our own rules (kept in the job only) -> preview (+ chat) ->
                 approve preview (draft saved, real conversion) -> review real output (+ chat) ->
                 approve output (rulebook promoted to approved, reused from then on).
                 At both reviews the person can reject instead; the packet can then be planned again.
@@ -18,12 +18,13 @@ import uuid
 from pathlib import Path
 
 from app import audit, batches, features, subjects, weeks
-from app.ai_client import AiError, build_metadata, draft_rulebook, revise_rulebook
+from app.ai_client import AiError, build_metadata
 from app.config import settings
 from app.db import connect
 from app.fingerprint import build_fingerprint, extract_blocks
 from app.jobs import Job, State, save_job
-from app.preview import render_preview_html
+from app.planner import draft_rulebook, revise_rulebook
+from app.preview import describe, render_preview_html
 from app.rulebook_store import load, lookup_approved, next_version, promote, save
 from app.transform import FormValues, transform
 from app.validate_in import validate_input
@@ -139,7 +140,7 @@ def tidy(job: Job) -> None:
 
 
 def _draft(job: Job) -> None:
-    """Ask the AI for a draft from structure metadata only. The draft lives in the job, not the store."""
+    """Plan the layout from structure metadata only. The draft lives in the job, not the store."""
     try:
         draft = draft_rulebook(_metadata(job))
     except AiError as e:
@@ -222,9 +223,11 @@ def chat(job: Job, message: str) -> Job:
     else:
         _store(revised)
         job.rulebook_version = revised["version"]
+    before = describe(current)
+    now = [line for line in describe(revised) if line not in before]  # says it if only a part was understood
     job.chat += [
         {"from": "user", "text": message},
-        {"from": "system", "text": f"Layout updated (version {revised['version']})."},
+        {"from": "system", "text": f"Layout updated (version {revised['version']})." + (f" Now: {'; '.join(now)}." if now else "")},
     ]
     save_job(job)
     if not previewing:

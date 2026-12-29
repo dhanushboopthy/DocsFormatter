@@ -120,6 +120,21 @@ def at_once(job_id: str, action: Callable[[Job], object]) -> Job:
     return load(job_id)
 
 
+def remove(job_id: str) -> None:
+    """Delete the files of a packet, if there still are any. Not while it is in line: the work would fail halfway.
+    `job_id` is one we made (a job that was loaded, or a line of the history)."""
+    with _lock:
+        if job_id in _line:
+            raise pipeline.StateError("This document is still being worked on. You can delete it when that is done.")
+        _line[job_id] = WORKING
+    try:
+        shutil.rmtree(Path(settings.jobs_dir) / job_id)
+    except FileNotFoundError:
+        pass
+    finally:
+        _leave(job_id)
+
+
 def _next() -> None:
     """Work on the packet of whoever has waited longest for a turn, so one person's batch does not hold up
     everybody else."""

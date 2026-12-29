@@ -10,7 +10,7 @@ columns to fill in after looking at each result in Word.
   converted; its page count is shown beside ours.
 - "Level D" and "Week 3" are read from the file or folder name. Without them it is Level D, Week 1, which only
   changes the header and footer.
-- A new layout is planned by the AI set in .env (the built-in demo AI unless AI_MOCK=0) and used without a
+- A new layout is planned by the app, as always without an AI, and used without a
   review. The next packet with that layout reuses it, as it would after someone saved it.
 
 It works on a temporary copy of the saved layouts: rulebooks/ and var/ are not changed. The report and the
@@ -185,7 +185,6 @@ def main(argv: list[str] | None = None) -> int:
     if settings.check_pages and shutil.which("soffice") is None:
         parser.error("LibreOffice (soffice) is not installed; set CHECK_PAGES=0 to run without page counts and PDFs")
 
-    print("New layouts are planned by " + ("the built-in demo AI." if settings.ai_mock else f"{settings.openrouter_model}."))
     rows = check(folder, out)
     passed = sum(r["Result"] == "Passed" for r in rows)
     new = sum(r.get("Layout") == "New" for r in rows)

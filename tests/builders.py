@@ -8,10 +8,15 @@ W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
 def png(width: int, height: int, rgba=(30, 60, 200, 255)) -> bytes:
     """A real, single-colour PNG."""
+    return png_of(width, height, [bytes(rgba)] * (width * height))
+
+
+def png_of(width: int, height: int, pixels: list[bytes]) -> bytes:
+    """A PNG from its pixels, row by row, each of them red, green, blue and how solid it is."""
     def chunk(kind: bytes, data: bytes) -> bytes:
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
-    rows = b"".join(b"\x00" + bytes(rgba) * width for _ in range(height))
+    rows = b"".join(b"\x00" + b"".join(pixels[y * width:(y + 1) * width]) for y in range(height))
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 

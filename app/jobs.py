@@ -50,7 +50,7 @@ class Job:
     rulebook_version: int | None = None
     report: dict = field(default_factory=dict)  # the output validation result, for the API
     input_file: str | None = None               # name of the saved upload inside the job directory
-    draft: dict | None = None                   # the AI draft while it is only being previewed (not stored yet)
+    draft: dict | None = None                   # a new plan while it is only being previewed (not stored yet)
     rulebook_status: str | None = None          # "draft" until the user approves the real output, or rejects it
     chat: list[dict] = field(default_factory=list)  # [{"from": "user" | "system", "text": ...}]
     file_name: str | None = None                # the uploaded file's own name, for the week suggestion

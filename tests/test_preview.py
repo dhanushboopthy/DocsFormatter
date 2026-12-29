@@ -5,9 +5,10 @@ import re
 
 from builders import doc, p, para, run, tbl
 
-from app.ai_client import build_metadata, draft_rulebook
+from app.ai_client import build_metadata
 from app.config import settings
 from app.fingerprint import build_fingerprint, extract_blocks
+from app.planner import draft_rulebook
 from app.preview import render_preview_html
 
 FORM = {"level": "D", "subject": "ELA", "week": 1}

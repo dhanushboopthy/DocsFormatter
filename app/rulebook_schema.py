@@ -33,7 +33,7 @@ TOP_KEYS = {
     "skin", "header_footer", "layout", "allowed_edits", "rules",
 }
 STATUSES = ("draft", "approved")
-CREATORS = ("hand", "ai", "ai+chat")
+CREATORS = ("hand", "app", "app+chat", "ai", "ai+chat")  # "ai" is from before the app planned by itself
 RULE_KEYS = {"id", "match", "op", "args", "continue"}
 RENUMBER_SCHEMES = ("1)", "a)", "i)")
 MARGIN_MAX_IN, FONT_MAX_PT = 2.0, 36.0  # beyond these, no useful room for text is left on a page
@@ -149,6 +149,8 @@ def _check_rules(data: dict, errs: list[str]) -> None:
             errs.append(f"rule {rid}: uses '{op}' but it is not listed in allowed_edits")
         if op in ("move_to_table", "side_by_side") and "columns" in args:
             _check_range(errs, f"rule {rid}: args.columns", args["columns"], lo=1, hi=4)
+        if op == "side_by_side" and not isinstance(args.get("fit", False), bool):
+            errs.append(f"rule {rid}: args.fit must be true or false")
         if op == "set_font" and "size_pt" in args:
             _check_range(errs, f"rule {rid}: args.size_pt", args["size_pt"], lo=fl["font_min_pt"])
         if op == "set_spacing":

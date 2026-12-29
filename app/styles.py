@@ -71,6 +71,9 @@ class Styles:
                               if s.get(W + "type") == "paragraph" and s.get(W + "default") in ("1", "true", "on")), None)
         self._known: dict[tuple[str | None, str], etree._Element | None] = {}
         self._merged: dict[tuple[str | None, str], dict] = {}
+        self._levels: dict[tuple[str | None, str], int | None] = {}
+        size = None if root is None else root.find("w:docDefaults/w:rPrDefault/w:rPr/w:sz", NS)
+        self.default_size = None if size is None else whole(size.get(W + "val"))  # where nothing else says one, in half points
 
     @classmethod
     def read(cls, pkg: Package) -> Styles:
@@ -108,6 +111,27 @@ class Styles:
         style = r.find("w:rPr/w:rStyle", NS)
         return None if style is None else self.find(style.get(W + "val"), f"w:rPr/{name}")
 
+    def heading_level(self, p: etree._Element) -> int | None:
+        """0 for Word's Title, 1 to 9 for its headings and for any style that is based on one or has its place in
+        the outline, else None. The names of these styles are English in every language of Word; the ids are not."""
+        ppr = _properties(p)
+        own = None if ppr is None else ppr.find("w:outlineLvl", NS)
+        return self._level_of_style(self._style_id(p)) if own is None else _outline_level(own)
+
+    def _level_of_style(self, style_id: str | None) -> int | None:
+        ids, rest = self._unknown(style_id, self._levels, "")
+        # A file can use one of Word's own styles without describing it: then the id is all there is.
+        found = self._levels.get((rest, ""), None if rest in self._by_id else _named_level(rest))
+        for i in reversed(ids):
+            name, outline = (self._by_id[i].find(path, NS) for path in ("w:name", "w:pPr/w:outlineLvl"))
+            named = None if name is None else _named_level(name.get(W + "val"))
+            if named is not None:
+                found = named
+            elif outline is not None:
+                found = _outline_level(outline)
+            self._levels[i, ""] = found
+        return found
+
     def lines(self, p: etree._Element, name: str, own_only: bool = False) -> etree._Element | None:
         """The borders (w:pBdr) or tab stops (w:tabs) of a paragraph if one of them draws a line, else None.
         Word puts together those of the paragraph and of its styles, side by side and stop by stop."""
@@ -124,6 +148,18 @@ class Styles:
         el = etree.Element(W + name.removeprefix("w:"))
         el.extend(copy.deepcopy(parts[k]) for k in sorted(parts))
         return el
+
+
+def _named_level(name: str | None) -> int | None:
+    name = (name or "").replace(" ", "").lower()
+    if name == "title":
+        return 0
+    return int(name[-1]) if len(name) == 8 and name.startswith("heading") and name[-1] in "123456789" else None
+
+
+def _outline_level(el: etree._Element) -> int | None:
+    level = whole(el.get(W + "val"))
+    return level + 1 if 0 <= level <= 8 else None  # 9 is ordinary text
 
 
 def _merge(base: dict, own: etree._Element | None) -> dict:

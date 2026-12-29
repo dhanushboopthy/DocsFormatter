@@ -173,7 +173,7 @@ def healthz() -> JSONResponse:
     """503 when something needs a person: see app/health.py."""
     checks = health.checks()
     ok = all(checks.values())
-    return JSONResponse({"ok": ok, "ai_mock": settings.ai_mock, "checks": checks}, status_code=200 if ok else 503)
+    return JSONResponse({"ok": ok, "uses_ai": settings.uses_ai, "checks": checks}, status_code=200 if ok else 503)
 
 
 @app.get("/api/options")
@@ -248,6 +248,16 @@ def create_job_route(
 @app.get("/api/jobs/{job_id}")
 def get_job(job: OwnJob) -> dict:
     return _job_response(job)
+
+
+@app.delete("/api/jobs/{job_id}")
+def delete(job_id: str, request: Request) -> dict:
+    """The person's own document: its files, and its line in the list, which can be there without the files."""
+    if not packets.is_listed(job_id, request.state.user.id):
+        own_job(job_id, request)
+    _state_guard(worker.remove, job_id)
+    packets.forget(job_id)
+    return {}
 
 
 def _state_guard(action, *args):

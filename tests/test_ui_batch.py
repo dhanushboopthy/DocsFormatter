@@ -306,6 +306,22 @@ def test_a_new_packet_after_a_batch_starts_clean(page, files, old_sample):
     expect(page.locator("#batch-back")).to_be_hidden()
 
 
+def test_documents_of_a_batch_can_be_deleted_one_by_one(page, files):
+    page.on("dialog", lambda d: d.accept())
+    choose(page, files("known", "a"))
+    page.click(CONVERT)
+    expect(line(page, "a.docx")).to_contain_text("Needs review")
+    expect(line(page, "known.docx")).to_contain_text("Ready")
+    line(page, "a.docx").get_by_role("button", name="Delete").click()
+    expect(page.locator("#batch-list li")).to_have_count(1)
+    expect(page.locator("#batch-title")).to_have_text("1 document")
+    expect(page.locator("#upload-status")).to_contain_text('"a.docx" is deleted.')
+    line(page, "known.docx").get_by_role("button", name="Delete").click()
+    expect(page.locator("#step-upload")).to_be_visible()  # that was the last one
+    expect(page.locator("#upload-status")).to_contain_text('"known.docx" is deleted.')
+    expect(page.locator("#packet-list li")).to_have_count(0)
+
+
 def test_a_deleted_batch_is_explained(page, server):
     page.goto(f"{server}/#batch-{'0' * 32}")
     page.reload()

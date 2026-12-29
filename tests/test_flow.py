@@ -10,9 +10,9 @@ from fastapi.testclient import TestClient
 from lxml import etree
 
 from app.ai_client import AiError
-from app.ai_client import draft_rulebook as real_draft
 from app.docx_parts import NS, W_NS, open_package
 from app.fingerprint import build_fingerprint, extract_blocks
+from app.planner import draft_rulebook as real_draft
 from app.rulebook_store import lookup_approved
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -157,7 +157,7 @@ def test_chat_the_mock_does_not_understand_is_refused_and_changes_nothing(client
 
 def test_chat_below_the_font_floor_is_refused(client, odd_docx):
     body = upload(client, odd_docx).json()
-    assert "size_pt" in chat(client, body["id"], "make the font 8pt").json()["notice"]
+    assert "11 to 36 pt" in chat(client, body["id"], "make the font 8pt").json()["notice"]
 
 
 def test_chat_needs_an_unknown_layout_job(client, old_sample):

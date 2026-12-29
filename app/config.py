@@ -49,4 +49,10 @@ class Settings(BaseSettings):
     subjects: tuple[str, ...] = ("ELA",)
 
 
+    @property
+    def uses_ai(self) -> bool:
+        """Changes that a user writes in the box go to the AI. New layouts never do (app/planner.py)."""
+        return not self.ai_mock and bool(self.openrouter_api_key)
+
+
 settings = Settings()

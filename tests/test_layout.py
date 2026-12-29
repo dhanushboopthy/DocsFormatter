@@ -9,10 +9,11 @@ from fastapi.testclient import TestClient
 from lxml import etree
 from test_content_loss import convert, p, packet, t, tbl  # noqa: F401
 
-from app.ai_client import AiError, _envelope, _mock_proposal, revise_rulebook
+from app.ai_client import AiError, envelope
 from app.config import settings
 from app.docx_parts import NS, W_NS, read_parts
 from app.main import app
+from app.planner import draft_rulebook, revise_rulebook
 from app.rulebook_schema import WORKING_OPS
 from app.transform import build_body
 
@@ -43,7 +44,7 @@ def sizes(root, text):
 
 
 def test_the_text_size_is_used_for_text_but_not_for_headings(build):
-    root = root_of(build(p(t("Body", '<w:b/><w:u w:val="single"/>')) + tbl(1, 1, "Cell"), size=14))
+    root = root_of(build(p(t("Body", '<w:b/><w:u w:val="single"/>') + t(" text")) + tbl(1, 1, "Cell"), size=14))
     assert sizes(root, "Body") == sizes(root, "Cell") == ["28", "28"] and sizes(root, "Title") == []
     run = next(r for r in root.iter(W + "r") if r.find("w:t", NS) is not None and r.find("w:t", NS).text == "Body")
     assert [etree.QName(e).localname for e in run.find("w:rPr", NS)] == ["b", "sz", "szCs", "u"]  # the order Word wants
@@ -101,10 +102,10 @@ META = {"fingerprint_hash": "0" * 64, "role_sequence": ["title", "plain_text+"]}
 
 
 def test_a_plan_with_a_rule_that_does_not_work_is_refused_by_name():
-    proposal = _mock_proposal(META)
+    proposal = draft_rulebook(META)
     proposal["rules"].append({"id": "x", "match": {"role": "title"}, "op": "page_break_before", "args": {}})
     with pytest.raises(AiError, match="page break before"):
-        _envelope(META, proposal, rulebook_id="layout_x", version=1, created_by="ai")
+        envelope(META, proposal, rulebook_id="layout_x", version=1, created_by="ai")
 
 
 def test_only_working_rules_are_offered_to_the_ai():
@@ -125,6 +126,6 @@ def test_a_saved_layout_with_a_rule_that_does_not_work_warns(convert, old_sample
 
 
 def test_revising_to_the_same_layout_is_an_error(committed_rulebook):
-    current = {**committed_rulebook, "rules": _mock_proposal(META)["rules"], "allowed_edits": []}
+    current = {**committed_rulebook, "rules": draft_rulebook(META)["rules"], "allowed_edits": []}
     with pytest.raises(AiError, match="did not change"):
         revise_rulebook(META, current, "font 12 pt")

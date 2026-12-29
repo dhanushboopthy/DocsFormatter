@@ -117,6 +117,39 @@ function actionButton(text, name, onClick, primary = false) {
   return b;
 }
 
+// Deletes a document after asking, or takes a line out of the list when its files are gone already.
+// `after(name)` runs once it is done. Used in both lists.
+export function deleteButton(p, after) {
+  const name = p.file_name || "Document";
+  const gone = p.status === "Files deleted";
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "quiet delete";
+  b.title = gone ? "Remove from the list" : "Delete";
+  b.setAttribute("aria-label", `${b.title}: ${name}`);
+  b.append(Object.assign(document.createElement("img"), { src: "/static/delete.svg", alt: "" }));
+  b.addEventListener("click", async () => {
+    if (!gone && !confirm(`Delete "${name}"? The document and its converted file are removed from the server. This cannot be undone.`)) return;
+    b.disabled = true;
+    try {
+      await api(`/api/jobs/${p.id}`, { method: "DELETE" });
+    } catch (err) {
+      if (err.status !== 404) {  // 404: deleted meanwhile, for example in another tab
+        b.disabled = false;
+        tools.status(err.message, true);
+        return;
+      }
+    }
+    [...sent].forEach(([id, rows]) => {  // or it would show as "Waiting" for ever
+      const left = rows.filter((r) => r.id !== p.id);
+      if (left.length) sent.set(id, left);
+      else sent.delete(id);
+    });
+    after(name);
+  });
+  return b;
+}
+
 function rowItem(p, actions) {
   const li = document.createElement("li");
   const name = p.file_name || "Document";
@@ -132,6 +165,7 @@ function rowItem(p, actions) {
   else if (p.status === "Ready") li.append(actionButton("Download", name, () => actions.download(p.id)));
   if (p.can_retry) li.append(actionButton("Try again", name, () => actions.retry(p.id)));
   if (p.send) li.append(actionButton("Try again", name, () => actions.send(p.send)));
+  if (p.created_at && !p.working) li.append(deleteButton(p, actions.deleted));  // only what is on the server
   return li;
 }
 
@@ -160,7 +194,8 @@ function render(packets, actions) {
 }
 
 let tools = {};
-// From app.js: `download(id)`, `status(text, isError)` and `enter()`, which hides the other steps.
+// From app.js: `download(id)`, `status(text, isError)`, `enter()`, which hides the other steps, and `leave()`, which
+// goes back to the start.
 export function setTools(given) { tools = given; }
 
 export function closeBatch() {
@@ -199,6 +234,16 @@ export async function openBatch(id) {
       else follow(id);
     },
     send: (again) => { again(); follow(id); },
+    deleted: async (name) => {
+      if (viewing !== id) return;
+      try {
+        await openBatch(id);
+      } catch (err) {
+        if (err.status !== 404) { tools.status(err.message, true); return; }
+        tools.leave();  // that was the last one
+      }
+      tools.status(`"${name}" is deleted.`);
+    },
   };
   const turn = {};  // a newer openBatch takes over from this one
   openBatch.turn = turn;

@@ -4,7 +4,7 @@
   "status": "approved",
   "created_by": "hand",
   "fingerprint": {
-    "hash": "96d6c11d9886a7defea237893b0c065fe4e7754da73ad95c1d0d3447191e03e1",
+    "hash": "05e5ce5aaf3264f317408c49ccb800822454dc4fe0961a58dcbc1a18c9e91497",
     "roles": [
       "title", "plain_text+", "subsection_heading", "table_4col", "plain_text+",
       "section_heading", "directions", "table_3col",
@@ -18,7 +18,7 @@
       "section_heading", "directions", "plain_text+",
       "directions", "numbered_item+",
       "section_heading", "plain_text+", "directions", "numbered_item+",
-      "section_heading", "plain_text+", "numbered_item+",
+      "section_heading", "plain_text+", "directions", "numbered_item+",
       "section_heading", "directions", "plain_text+",
       "section_heading", "directions", "[numbered_item+/plain_text+]+",
       "section_heading", "directions", "numbered_item+"

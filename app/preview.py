@@ -2,7 +2,7 @@
 
 Renders the rulebook applied to the layout as labelled boxes ("Title", "Table 6x4", "Numbered items
 x24") with header, footer and watermark bands. Built from structure metadata only, so no document
-text can appear, matching what the AI saw. Every word on the page comes from the constants below.
+text can appear. Every word on the page comes from the constants below.
 """
 
 from __future__ import annotations
@@ -32,8 +32,8 @@ WATERMARK_BANDS = {
 # Every phrase the page can show besides role labels, form values and numbers.
 UI_PHRASES = [
     "Structure preview: no document text is shown", "Layout version", "Header", "Footer", *WATERMARK_BANDS.values(),
-    "Page number", "Repeating group", "style", "keep with next", "columns", "drop label", "renumber",
-    "collapse blanks", "to", "page break before", "Level", "Week", "Text pt", "Margins in", "top right bottom left",
+    "Page number", "Repeating group", "style", "keep with next", "column", "columns by length", "drop label", "renumber",
+    "collapse blanks", "to", "page break before", "Level", "Week", "Text pt", "Margins in", "Space pt", "Line spacing", "top right bottom left",
 ]
 PREVIEW_WORDS = frozenset(re.findall(r"[a-z]+", " ".join([*ROLE_LABELS.values(), *UI_PHRASES, "draft approved"]).lower()))
 
@@ -57,7 +57,8 @@ def _tags(role: str, rules: list[dict]) -> list[str]:
         elif op == "keep_with_next":
             tags.append("keep with next")
         elif op == "side_by_side":
-            tags.append(f"{args.get('columns', 2)} columns")
+            n = args.get("columns", 2)
+            tags.append(f"1 to {n + 1} columns by length" if args.get("fit") else "1 column" if n == 1 else f"{n} columns")
         elif op == "drop_label":
             tags.append("drop label")
         elif op == "renumber":
@@ -80,12 +81,18 @@ def _sizes(layout: dict) -> str:
     return " · ".join(filter(None, [size and f"Text {float(size):g} pt", values and f"Margins {shown}"]))
 
 
+def _spacing(layout: dict) -> str:
+    """For example "Space 6 pt · Line spacing 1.08"."""
+    after, lines = layout.get("paragraph_spacing_pt", {}).get("after"), layout.get("line_spacing")
+    return " · ".join(filter(None, [after is not None and f"Space {float(after):g} pt", lines and f"Line spacing {float(lines):g}"]))
+
+
 def describe(rulebook: dict) -> list[str]:
     """What a layout does, one line for the page and one for each kind of block, to compare versions."""
     rules = rulebook.get("rules", [])
     roles = dict.fromkeys(rule["match"]["role"].rstrip("+") for rule in rules)
     lines = [f"{ROLE_LABELS.get(role, 'Table' if role.startswith('table_') else 'Block')}: {' · '.join(_tags(role, rules))}" for role in roles]
-    return list(dict.fromkeys(filter(None, [_sizes(rulebook["layout"]), *lines])))
+    return list(dict.fromkeys(filter(None, [_sizes(rulebook["layout"]), _spacing(rulebook["layout"]), *lines])))
 
 
 def _box(label: str, tags: list[str]) -> str:
@@ -122,7 +129,7 @@ def render_preview_html(rulebook: dict, metadata: dict, form: dict) -> str:
         f"Layout version {int(rulebook['version'])} ({html.escape(str(rulebook['status']))})</div>"
         f'<div class="band">Header · Level {html.escape(str(form["level"]))} · {html.escape(subject)}</div>'
         f'<div class="band wm">{WATERMARK_BANDS.get(form.get("watermark"), WATERMARK_BANDS["default"])}</div>'
-        + f'<div class="band wm">{html.escape(_sizes(rulebook["layout"]))}</div>'
+        + f'<div class="band wm">{html.escape(" · ".join(filter(None, [_sizes(rulebook["layout"]), _spacing(rulebook["layout"])])))}</div>'
         + "".join(boxes)
         + f'<div class="band">Footer · Week {int(form["week"])} · Page number</div>'
         "</div></body></html>"

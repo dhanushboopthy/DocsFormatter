@@ -88,8 +88,7 @@ Non-goals (POC)
  rulebook_store.lookup(fingerprint, status=approved)
     │ hit                                         │ miss
     │                                             ▼
-    │                         ai_client.draft_rulebook(metadata only)
-    │                                             │ JSON (untrusted)
+    │                         planner.draft_rulebook(metadata only), by rules, no AI
     │                                             ▼
     │                         rulebook_schema.validate ──fail──► clear error, upload kept, "Try again"
     │                                             ▼
@@ -122,14 +121,16 @@ person does not want a new layout.
 | `main.py` | FastAPI routes (thin), serves `static/`; maps pipeline errors to HTTP (400, 404, 409, 422) |
 | `config.py` | Env vars, floors, paths, switches (`CHECK_PAGES`, `AI_MOCK`) |
 | `jobs.py` | One directory per upload; state saved as `job.json` (no cleanup in the POC) |
-| `pipeline.py` | **Orchestration** of one upload: validate, fingerprint, lookup or AI draft, preview/chat/approve, convert, validate output. The only place a rulebook is promoted |
+| `pipeline.py` | **Orchestration** of one upload: validate, fingerprint, lookup or new plan, preview/chat/approve, convert, validate output. The only place a rulebook is promoted |
 | `docx_parts.py` | Open a package, read/write parts (`open_package`, `read_parts`, `write_package`). Shared by every other module |
 | `validate_in.py` | Input checks (section 7) |
 | `fingerprint.py` | Document to ordered block roles and a hash (section 6) |
 | `edits.py` | The three content edits as pure text rules; shared by `transform` and `validate_out` so they cannot disagree |
 | `rulebook_schema.py` | Rulebook validation: closed keys, ranges, floors, allowed-edit registry |
 | `rulebook_store.py` | `rulebooks/<id>.v<N>.json` files, never edited; status via a sidecar file; lookup by fingerprint |
-| `ai_client.py` | Metadata builder, mock generator, OpenRouter calls (draft and revise). The model never builds the envelope |
+| `roles.py` | What each line is (section 6.1), only by rules |
+| `planner.py` | Plans a new layout by rules, and changes it as the user asks: with the AI if there is a key, else by rules |
+| `ai_client.py` | Metadata builder, rulebook envelope, OpenRouter call for a change. The model never builds the envelope |
 | `preview.py` | Rulebook plus metadata to a placeholder preview (HTML, no document text) |
 | `transform.py` | Header/footer values, body builder, declared edits; writes the output `.docx` from the skin |
 | `validate_out.py` | Output checks (section 8), LibreOffice conversion and page counts |
@@ -160,18 +161,19 @@ We would patch XML anyway, so we work on XML directly and use one small helper (
 ### 6.1 Block roles
 
 The document body is parsed into an ordered list of blocks. Each block gets one **role** from a
-closed set, based on style, position, formatting and shape, **never on the words**.
+closed set, by the rules in `app/roles.py`: from its style, position, formatting and shape, compared with the size of
+the ordinary text of the same document. Of the words only the label "Directions:" and the way a line is numbered count.
 
 The role set was cut down to **shape-only** roles after inspecting the sample (the first draft had 19
 content-flavoured roles such as `matching_item`, which can only be told apart by reading text):
 
 | Role | Detected from |
 |---|---|
-| `title` | a `Heading1` that is the first block |
-| `section_heading` | `Heading1`, or bold at 16 pt or more (the sample has "fake headings" with no style) |
-| `subsection_heading` | `Heading2` |
-| `directions` | bold at exactly 13 pt, not a heading |
-| `numbered_item` | starts with a number such as `12.` or `3)` (repeatable) |
+| `title` | Word's Title or Heading 1 at the start, or the largest bold line there. Up to two short lines, such as a name, may stand above it |
+| `section_heading` | Heading 1, also through a style of their own; or a short bold line at least 2 pt larger than the text |
+| `subsection_heading` | Heading 2 to 9; a smaller size of heading; or a short bold line in the size of the text that stands alone and is no sentence, label or repeated word |
+| `directions` | starts with "Directions:" or "Instructions:" in any size, or looks like the lines that do |
+| `numbered_item` | numbered by Word, or starts like `12.`, `3)`, `(3)`, `3:`, `#3`, `Q3.` (repeatable). `A.` and `a)` are answers to choose from, so ordinary text |
 | `plain_text` | any other paragraph (repeatable) |
 | `table_<N>col` | a table with N columns (rows are ignored) |
 | `image`, `page_break` | a paragraph holding a drawing or a page break; a numbered line with a picture in it stays `numbered_item` |
@@ -187,9 +189,11 @@ locally; only the role name is kept.
 - A repeating **pair** of repeatable entries (a question plus its answer lines, repeated) collapses to
   one `[a+/b+]+` entry. Headings are never collapsed, so two sections stay two sections.
 - Matching is **equality** of the collapsed sequences. Any difference is a miss.
-- Stored as the sequence plus its SHA-256. The sample reduces from 174 blocks to 50 entries.
+- Stored as the sequence plus its SHA-256. The sample reduces from 174 blocks to 51 entries.
 
 ### 6.3 Metadata sent to the LLM
+
+It is sent only when a user writes a change in the box and a key is set. New layouts are planned here, without an AI.
 
 `ai_client.build_metadata()` returns only: the role sequence and counts per role, table sizes
 (`rows`, `columns`), the font sizes found per role, the style ids that are on a fixed allow-list
@@ -255,7 +259,7 @@ A failing report means the output file is deleted and never offered. Measured on
 ## 9. Rulebook lifecycle (D4, D5)
 
 ```
- (AI draft) ─► valid? ─► kept in the job ─► user approves the preview ─► saved as DRAFT
+ (new plan) ─► valid? ─► kept in the job ─► user approves the preview ─► saved as DRAFT
                  │ no            │ chat (v+1)                              │
                  ▼               ▼                                         ▼
           error, "Try again"  new draft, new preview       real conversion ─► user approves output ─► APPROVED
@@ -284,7 +288,8 @@ See [RULEBOOK_SPEC.md](RULEBOOK_SPEC.md).
 |---|---|
 | `POST /api/jobs` | Multipart: file, level, subject, week, and optionally watermark (`default`, `custom` or `none`) with watermark_image (PNG/JPEG, for `custom`). Runs validation and fingerprint. Returns `job_id`, state, and either `rulebook_id` (hit) or a drafted rulebook (miss) |
 | `GET /api/jobs/{id}` | State, validation messages, warnings |
-| `POST /api/jobs/{id}/retry` | Try the AI draft again after it failed (the upload is kept) |
+| `POST /api/jobs/{id}/retry` | Plan the layout again, or convert again, after it stopped (the upload is kept) |
+| `DELETE /api/jobs/{id}` | The owner deletes the files and the line in the list; 409 while the document is being worked on |
 | `GET /api/jobs/{id}/preview` | Placeholder preview HTML for a drafted rulebook |
 | `POST /api/jobs/{id}/preview/approve` | Approve the preview; run the transform |
 | `POST /api/jobs/{id}/chat` | Body `{message}`. Revises the rulebook; returns a new preview |
@@ -371,7 +376,7 @@ Still open: the client's allowed-edit list, a real-model run (needs the key), mo
 ## 15. Configuration
 
 See `env.example`. Key values: `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `OPENROUTER_BASE_URL`,
-`AI_MOCK` (1 = no network, deterministic rules), `AI_TIMEOUT_S`, `CHECK_PAGES` (1 = run LibreOffice),
+`AI_MOCK` (1 = never ask the AI, even with a key), `AI_TIMEOUT_S`, `CHECK_PAGES` (1 = run LibreOffice),
 `LO_TIMEOUT_S`, `PAGE_REDUCTION_TARGET`, `FONT_MIN_PT`, `MARGIN_MIN_IN`, `WEEK_MIN`, `WEEK_MAX`,
 `JOBS_DIR`, `RULEBOOKS_DIR`, `SKIN_PATH`. The `MAX_*` size limits in `env.example` are placeholders:
 nothing enforces them in the POC.

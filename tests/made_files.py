@@ -13,7 +13,7 @@ import json
 import re
 from pathlib import Path
 
-from builders import png
+from builders import png_of
 
 from app.docx_parts import write_package
 
@@ -59,18 +59,43 @@ def _run(text: str, rpr: str = "") -> str:
 
 # ---- the template -----------------------------------------------------------------------------------------
 
+def _drawing(width: int, height: int, colour: tuple[int, int, int], shapes: list[tuple]) -> bytes:
+    """A PNG with rounded boxes: (left, top, right, bottom, radius, how solid from 0 to 1), the last one on top.
+    So that a page made with this template looks finished, and nobody takes it for a page of the client."""
+    def solid(x: float, y: float) -> float:
+        for left, top, right, bottom, radius, alpha in reversed(shapes):
+            dx, dy = max(left + radius - x, x - right + radius, 0), max(top + radius - y, y - bottom + radius, 0)
+            if dx * dx + dy * dy <= radius * radius:
+                return alpha
+        return 0
+
+    corners = [(a, b) for a in (0.25, 0.75) for b in (0.25, 0.75)]  # smooth edges
+    pixels = [bytes((*colour, round(255 * sum(solid(x + a, y + b) for a, b in corners) / 4))) for y in range(height) for x in range(width)]
+    return png_of(width, height, pixels)
+
+
+def _page_icon(width: int, height: int, colour: tuple[int, int, int], strength: float) -> bytes:
+    """A sheet of paper with lines on it, in the middle of the picture."""
+    unit, middle = height / 24, width / 2
+    left, right = middle - 9 * unit, middle + 9 * unit
+    lines = [(left + 4 * unit, y * unit, right - (8 if y == 16 else 4) * unit, (y + 1.6) * unit, 0.8 * unit, 0) for y in (6, 11, 16)]
+    return _drawing(width, height, colour, [(left, unit, right, 23 * unit, 2.5 * unit, strength), *lines])
+
+
 def _old_watermark(number: int) -> str:
     return (f'<w:r><w:pict><v:shape id="WordPictureWatermark{number}" style="position:absolute;margin-left:0;margin-top:0;width:467.45pt;'
             'height:520.45pt;z-index:-251645952;mso-position-horizontal:center;mso-position-horizontal-relative:margin;'
-            'mso-position-vertical:center;mso-position-vertical-relative:margin" o:allowincell="f"><v:imagedata r:id="rId1" o:title=""/>'
+            'mso-position-vertical:center;mso-position-vertical-relative:margin" o:allowincell="f" filled="f" stroked="f"><v:imagedata r:id="rId1" o:title=""/>'
             '<w10:wrap anchorx="margin" anchory="margin"/></v:shape></w:pict></w:r>')
 
 
 def _picture(name: str, cx: int, cy: int, behind: int) -> str:
+    # The logo is at the top of the page, on the right, where no subject is too long for it; a watermark in the middle.
+    side, vertical = ("center", '"margin"><wp:align>center</wp:align>') if behind else ("right", '"page"><wp:posOffset>330000</wp:posOffset>')
     return (f'<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="114300" distR="114300" simplePos="0" relativeHeight="{cx}" '
             f'behindDoc="{behind}" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>'
-            '<wp:positionH relativeFrom="margin"><wp:align>center</wp:align></wp:positionH>'
-            '<wp:positionV relativeFrom="margin"><wp:align>center</wp:align></wp:positionV>'
+            f'<wp:positionH relativeFrom="margin"><wp:align>{side}</wp:align></wp:positionH>'
+            f'<wp:positionV relativeFrom={vertical}</wp:positionV>'
             f'<wp:extent cx="{cx}" cy="{cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="4" name="{name}"/>'
             f'<wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="{NAMESPACES["pic"]}"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name=""/>'
             '<pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr>'
@@ -131,8 +156,8 @@ def make_template(path: Path) -> Path:
         **{f"word/footer{n}.xml": _root("ftr", default_footer if n == 2 else empty_footer) for n in (1, 2, 3)},
         **{f"word/_rels/header{n}.xml.rels": _rels(("rId1", "image", "media/image1.png"), ("rId2", "image", f"media/image{2 if n == 2 else 3}.png"))
            for n in (1, 2, 3)},
-        "word/media/image1.png": png(46, 50, (220, 220, 220, 255)), "word/media/image2.png": png(20, 12, (200, 60, 60, 255)),
-        "word/media/image3.png": png(59, 33, (230, 230, 230, 255)),
+        "word/media/image1.png": _page_icon(180, 200, (15, 108, 189), 0.06), "word/media/image2.png": _page_icon(148, 88, (15, 108, 189), 1),
+        "word/media/image3.png": _page_icon(236, 132, (15, 108, 189), 0.06),
     }
     write_package({name: data if isinstance(data, bytes) else data.encode() for name, data in parts.items()}, path)
     return path

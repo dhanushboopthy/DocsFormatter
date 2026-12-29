@@ -29,7 +29,7 @@ approves it, and it is saved for all future packets with that layout.
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
-cp env.example .env           # add OPENROUTER_API_KEY (AI_MOCK=1 works without a key)
+cp env.example .env           # works as it is; an OpenRouter key is optional
 python -m app.accounts add you@example.com "Your Name" --admin   # prints a temporary password
 uvicorn app.main:app --reload
 # open http://127.0.0.1:8000 (or set SIGN_IN=0 in .env to work without accounts on your own computer)
@@ -71,7 +71,9 @@ a release.
   together, and one email 100 from everywhere. The addresses are forgotten within about an hour.
 - Behind an HTTPS proxy, the app must be told which proxy to believe (`FORWARDED_ALLOW_IPS`), as `deploy/` does.
   Otherwise everyone seems to come from one address, and the ten tries count for all lines together.
-- **My documents** keeps names and dates for 90 days (`HISTORY_DAYS`), longer than the files.
+- **My documents** keeps names and dates for 90 days (`HISTORY_DAYS`), longer than the files. Its owner can delete a
+  document there at any time, files and line. The name with its last week stays for the week suggestion, and the
+  name stays in the backups until they are replaced.
 - Accounts, sessions and history are in `var/app.db` (SQLite).
 
 ## Many packets at once
@@ -118,7 +120,7 @@ person can say whether it looks right.
 - Keep the folder outside this project. The report and the results hold client text.
 - Put the level and week in the file or folder name, such as `Level B/Week 3 prefixes.docx`.
 - Finished versions made by hand go in a subfolder called `finished`, under the same file name, to compare page counts.
-- New layouts are planned by the AI set in `.env`. With `AI_MOCK=0` each new layout is a paid request.
+- New layouts are planned by the app's own rules, without an AI and without cost.
 
 ## Layout
 
@@ -152,7 +154,9 @@ app/
   fingerprint.py     Structure fingerprint: ordered block roles, no text
   rulebook_schema.py Closed JSON schema and hard floors
   rulebook_store.py  JSON file store, versions, draft/approved status
-  ai_client.py       OpenRouter client, metadata-only payloads
+  roles.py           What each line is: heading, directions, question, ...
+  planner.py         Plans new layouts, and the usual changes, without an AI
+  ai_client.py       OpenRouter client for changes a user asks for, metadata-only payloads
   preview.py         Placeholder (structure-only) preview
   report_page.py     The validation report to download
   transform.py       Apply rulebook onto the New skin, write the output docx

@@ -34,9 +34,15 @@ def record(job: Job) -> None:
 
 
 def forget(job_id: str) -> None:
-    """For an upload that was not kept: its person never heard of it."""
+    """For an upload that was not kept, so that its person never heard of it, or one that they deleted."""
     with connect() as db:
         db.execute("DELETE FROM packets WHERE job_id = ?", (job_id,))
+
+
+def is_listed(job_id: str, user_id: int | None) -> bool:
+    """The packet is in this person's list. Its files may be gone already."""
+    with connect() as db:
+        return db.execute("SELECT 1 FROM packets WHERE job_id = ? AND user_id IS ?", (job_id, user_id)).fetchone() is not None
 
 
 def _entry(row: sqlite3.Row, families: dict[str, list[Job]]) -> dict:

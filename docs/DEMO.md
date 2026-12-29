@@ -1,14 +1,14 @@
 # Demo script
 
 About 10 minutes. It shows both POC examples through the browser: the client's known layout (no AI),
-and a new layout (AI draft from structure only, preview, chat, approval, then remembered).
+and a new layout (planned by the app without an AI, preview, changes, approval, then remembered).
 
 ## Before you start
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
-cp env.example .env              # AI_MOCK=1 is the default: no key needed
+cp env.example .env              # no key needed
 python scripts/run_demo.py       # then open http://127.0.0.1:8000
 ```
 
@@ -38,10 +38,10 @@ not in git. The second example is already in `samples/`; regenerate it with
 1. Choose `samples/second_example_suffixes.docx`, Level **A**, Week **3**, click **Convert**.
 2. A **preview** appears instead of a result: header, footer and watermark bands and one labelled box per
    block ("Title", "Table 5x3", "Numbered items x…"), with the rules that apply. There are **no words from the
-   document**. This is also exactly what the AI saw.
+   document**. The app made this plan by itself, without an AI.
 3. In the chat box, type `use 4 columns for the word list` and send. The log shows your message and
-   "Layout updated (version 2)", and the preview now says "4 columns".
-   (Try `make it prettier`: demo mode explains what it understands. A real model understands more.)
+   "Layout updated (version 2)" with what is different now, and the preview says "4 columns".
+   (Try `make it prettier`: the app explains what it understands. With an AI key, that request goes to the AI.)
 4. Click **Approve and convert**. The real conversion runs; the result shows "All checks passed" and
    the download. Open it and check the layout.
 5. Optional: chat again (`use 3 columns`). A new version is saved and the file is converted again.
@@ -52,26 +52,26 @@ not in git. The second example is already in `samples/`; regenerate it with
 Click **New document** and upload `second_example_suffixes.docx` again (Level **B**, Week **4**). It converts
 immediately: **no preview, no AI call**, and the approve button does not appear.
 
-## 4. Show that the AI saw only structure (about 2 minutes)
+## 4. Show that an AI would see only structure (about 2 minutes)
 
 ```bash
-pytest tests/test_e2e.py -k "only_structure or leak_check or no_ai" -v
+pytest tests/test_e2e.py -k "only_with_the_structure or leak_check or no_ai" -v
 ```
 
-`test_example_2_sends_only_structure_to_the_ai` captures every outgoing request while Example 2 runs through
-the real API, and checks that no word of the document is in any of them. `test_the_leak_check_itself_catches_a_leak`
+The first test runs Example 2 through the real API with a key set. It shows that the plan makes no request at all, that
+the change a user asks for makes one, and that no word of the document is in it. `test_the_leak_check_itself_catches_a_leak`
 proves that the check does notice a leak. `test_example_1_uses_no_ai_at_all` shows zero requests for the
 known layout.
 
 ## Real AI run (needs your key): not done yet
 
-Everything above uses the built-in mock or a simulated model. One run with a real OpenRouter model is still to
-do (blocker B3). Set in `.env`: `OPENROUTER_API_KEY=...`, `OPENROUTER_MODEL=<model>`, `AI_MOCK=0`, restart the
+Everything above works without an AI or uses a simulated model. A key is only needed for free wording in "Ask for a
+change", and one run with a real OpenRouter model is still to do (blocker B3). Set in `.env`: `OPENROUTER_API_KEY=...`, `OPENROUTER_MODEL=<model>`, `AI_MOCK=0`, restart the
 server, and repeat part 2. Record the result here:
 
-| Date | Model | Draft accepted by the validator? | Chat revision worked? | Notes |
-|---|---|---|---|---|
-| _not run yet_ | | | | |
+| Date | Model | Change accepted by the validator? | Notes |
+|---|---|---|---|
+| _not run yet_ | | | |
 
 What to watch: whether the draft passes validation on the first try, whether it uses only supported
 operations (otherwise they are listed as skipped), and whether a chat request such as "put the word list in

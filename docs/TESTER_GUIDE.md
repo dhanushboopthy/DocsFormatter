@@ -32,7 +32,8 @@ your text.
 
 - **Approve and convert** makes the Word file. If the result is good, click **Save this layout**: from then on,
   documents built the same way convert without this question, **for everybody**.
-- **Ask for a change** describes what you want instead, such as `use 3 columns`. Do not paste text from the document.
+- **Ask for a change** describes what you want instead, such as `use 3 columns`, `text 14 pt`,
+  `narrow margins`, `more space between lines` or `keep the word Directions`. Do not paste text from the document.
 - **Reject** if it is not usable. Nothing is saved.
 
 Only save a layout after you have looked at the result in Word.
@@ -74,7 +75,7 @@ One message for each problem, with:
 These files hold the text of your document, so send them only to the contact above.
 
 Send them **the same day**: the app deletes a document and its result 24 hours after you last used it. *My documents*
-then still shows the name, but not the files.
+then still shows the name, but not the files. With the bin beside a document you can delete it yourself at any time.
 
 "This one was fine" is useful too. Please send a short list at the end:
 

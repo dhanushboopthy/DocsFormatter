@@ -22,7 +22,7 @@ pytest.importorskip("playwright")
 from playwright.sync_api import expect  # noqa: E402
 
 from app.ai_client import AiError  # noqa: E402
-from app.ai_client import draft_rulebook as real_draft  # noqa: E402
+from app.planner import draft_rulebook as real_draft  # noqa: E402
 
 SECOND = ROOT / "samples" / "second_example_suffixes.docx"
 pytestmark = [

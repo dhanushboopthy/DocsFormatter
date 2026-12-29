@@ -12,7 +12,7 @@ from test_accounts import person
 
 from app import accounts, db, worker
 from app.ai_client import AiError
-from app.ai_client import draft_rulebook as real_draft
+from app.planner import draft_rulebook as real_draft
 from app.config import settings
 from app.main import app
 
