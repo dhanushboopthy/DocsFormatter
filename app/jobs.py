@@ -28,6 +28,7 @@ class State(str, Enum):
     UPLOADED = "UPLOADED"
     VALIDATED = "VALIDATED"
     FINGERPRINTED = "FINGERPRINTED"
+    LAYOUT_WAITING = "LAYOUT_WAITING"  # another packet of the batch has the same new layout (app/batches.py)
     RULEBOOK_DRAFTING = "RULEBOOK_DRAFTING"
     PREVIEW_PENDING = "PREVIEW_PENDING"
     PREVIEW_APPROVED = "PREVIEW_APPROVED"
@@ -53,6 +54,8 @@ class Job:
     chat: list[dict] = field(default_factory=list)  # [{"from": "user" | "system", "text": ...}]
     file_name: str | None = None                # the uploaded file's own name, for the week suggestion
     notice: str | None = None                   # why the last action did not happen (see app/worker.py)
+    batch: str | None = None                    # id shared by packets uploaded together
+    layout: str | None = None                   # fingerprint hash, to compare packets of a batch
     working: str | None = None                  # not saved: worker.status, read before the rest of the job
     owner: int | None = None                    # who uploaded it (accounts.User.id); None when sign-in is off
 
@@ -82,6 +85,8 @@ def save_job(job: Job) -> None:
         "file_name": job.file_name,
         "owner": job.owner,
         "notice": job.notice,
+        "batch": job.batch,
+        "layout": job.layout,
     }
     # Replaced in one step, as other requests may read or save the same job meanwhile.
     tmp = job.dir / f"job.json.{uuid.uuid4().hex}.tmp"
@@ -105,7 +110,7 @@ def load_job(jobs_dir: Path, job_id: str) -> Job:
         input_file=data.get("input_file"), draft=data.get("draft"),
         rulebook_status=data.get("rulebook_status"), chat=data.get("chat", []),
         file_name=data.get("file_name"), owner=data.get("owner"),
-        notice=data.get("notice"),
+        notice=data.get("notice"), batch=data.get("batch"), layout=data.get("layout"),
     )
 
 

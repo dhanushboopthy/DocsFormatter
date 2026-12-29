@@ -277,6 +277,8 @@ See [RULEBOOK_SPEC.md](RULEBOOK_SPEC.md).
 | `GET /api/jobs/{id}/output.pdf` | LibreOffice render for viewing |
 | `POST /api/sign-in`, `POST /api/sign-out`, `GET /api/me`, `POST /api/password` | Session cookie and own password |
 | `GET /api/packets` | The person's own packet history |
+| `GET /api/batches/{batch}` | The packets the person uploaded together, with status. The page makes up the random id and sends it as `batch` with each `POST /api/jobs` |
+| `GET /api/batches/{batch}/packets.zip` | The Word files of that batch that are ready |
 | `GET`, `POST /api/admin/people`; `POST /api/admin/people/{id}` and `/{id}/reset` | Admin: list, add, disable or enable, new temporary password |
 | `GET /api/admin/layouts`; `POST /api/admin/layouts/{id}` | Admin: list saved layouts, switch one on or off |
 | `GET /healthz` | Health check, open to everyone |

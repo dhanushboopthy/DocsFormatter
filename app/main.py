@@ -11,16 +11,19 @@ import logging
 import os
 import shutil
 import sqlite3
+import tempfile
+import time
+import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import account_routes, accounts, packets, pipeline, subjects, weeks, worker
+from app import account_routes, accounts, batches, packets, pipeline, subjects, weeks, worker
 from app.config import settings
 from app.jobs import Job, State, create_job, delete_job, purge_old, save_job
 from app.security import guard
@@ -112,6 +115,7 @@ def _job_response(job: Job) -> dict:
         "chat": job.chat,
         "watermark": job.form.get("watermark", "default"),
         "file_name": job.file_name,
+        "batch": job.batch,
         "details": {k: job.form.get(k) for k in ("level", "subject", "week")},
         "downloads": {
             "docx": f"{base}/output.docx" if servable and (job.dir / "output.docx").exists() else None,
@@ -161,7 +165,8 @@ def healthz() -> JSONResponse:
 
 @app.get("/api/options")
 def options(request: Request) -> dict:
-    return {"levels": list(settings.levels), "subjects": subjects.suggestions(request.state.user.id)}
+    return {"levels": list(settings.levels), "subjects": subjects.suggestions(request.state.user.id),
+            "max_batch": settings.max_batch}
 
 
 @app.get("/api/weeks/next")
@@ -179,9 +184,15 @@ def create_job_route(
     week: str = Form(...),
     watermark: str = Form("default"),
     watermark_image: UploadFile | None = File(None),
+    batch: str | None = Form(None),
 ) -> dict:
     subject, subject_error = subjects.clean(subject)
     errors = _form_errors(level, subject_error, week)
+    if batch is not None:
+        if not batches.ID.fullmatch(batch):
+            errors.append("The batch id is not valid.")
+        elif batches.size(batch, request.state.user.id) >= settings.max_batch:
+            errors.append(f"At most {settings.max_batch} packets can be uploaded together.")
     if (file.size or 0) > settings.max_upload_mb * 1024 * 1024:
         raise HTTPException(
             status_code=413, detail=f"The file is too large. Packets can be up to {settings.max_upload_mb} MB.")
@@ -197,7 +208,7 @@ def create_job_route(
 
     job = create_job(settings.jobs_dir)
     try:
-        job.owner = request.state.user.id
+        job.owner, job.batch = request.state.user.id, batch
         job.form = {"level": level, "subject": subject, "week": int(week), "watermark": watermark}
         if picture_info:
             job.form["watermark_file"] = f"watermark.{picture_info.ext}"
@@ -262,7 +273,60 @@ def chat(job: OwnJob, body: ChatBody) -> dict:
 def approve_output(job: OwnJob) -> dict:
     if job.working or worker.status(job.id):
         raise HTTPException(status_code=409, detail="This packet is being updated. Please wait for the new result.")
-    return _job_response(_state_guard(pipeline.approve_output, job))
+    job = _state_guard(pipeline.approve_output, job)
+    for other in batches.siblings(job):
+        if other.state is State.LAYOUT_WAITING and other.layout == job.layout:
+            _go_on(other.id)
+    return _job_response(job)
+
+
+def _go_on(job_id: str) -> None:
+    """Convert a packet that waited for this layout. It may be leaving the line just now: give it a moment.
+    If it is still busy after that, its line in the batch offers "Try again"."""
+    for _ in range(20):
+        try:
+            worker.submit(job_id, pipeline.check_process, pipeline.process)
+            return
+        except pipeline.StateError:
+            time.sleep(0.05)
+        except (FileNotFoundError, ValueError):
+            return
+
+
+# ---- packets uploaded together --------------------------------------------------------------------
+
+def _own_batch(batch: str, request: Request) -> list[dict]:
+    found = packets.in_batch(batch, request.state.user.id)
+    if not found:
+        raise HTTPException(status_code=404, detail="batch not found")
+    return found
+
+
+@app.get("/api/batches/{batch}")
+def get_batch(batch: str, request: Request) -> list[dict]:
+    return _own_batch(batch, request)
+
+
+@app.get("/api/batches/{batch}/packets.zip")
+def download_batch(batch: str, request: Request) -> StreamingResponse:
+    """The Word files of every packet that is ready."""
+    ready = [e for e in _own_batch(batch, request) if e["status"] == "Ready"]
+    if not ready:
+        raise HTTPException(status_code=409, detail="None of these packets is ready yet.")
+    names: set[str] = set()
+    f = tempfile.TemporaryFile()  # it has no name on disk, so it is gone however the download ends
+    with zipfile.ZipFile(f, "w", zipfile.ZIP_STORED) as z:  # a .docx is compressed already
+        for entry in ready:
+            job = own_job(entry["id"], request)
+            name, n = _result_name(job, ".docx"), 2
+            while name.lower() in names:  # Windows and macOS do not tell upper from lower case
+                name, n = _result_name(job, f" ({n}).docx"), n + 1
+            names.add(name.lower())
+            z.write(job.dir / "output.docx", name)
+    size = f.tell()
+    f.seek(0)
+    return StreamingResponse(iter(lambda: f.read(64 * 1024), b""), media_type="application/zip", headers={
+        "Content-Disposition": 'attachment; filename="Packets.zip"', "Content-Length": str(size)})
 
 
 def _download(job: Job, filename: str, media_type: str) -> FileResponse:

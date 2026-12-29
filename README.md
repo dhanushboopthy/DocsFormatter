@@ -61,6 +61,14 @@ copy at `skin/template.docx` before running the sample tests; tests skip when th
 - **My packets** keeps names and dates for 90 days (`HISTORY_DAYS`), longer than the files.
 - Accounts, sessions and history are in `var/app.db` (SQLite).
 
+## Many packets at once
+
+Choose or drop several files, up to 30 (`MAX_BATCH`). They share one level, subject and watermark, and each has its
+own week. One bad file does not stop the others, and everything that is ready downloads as one zip.
+
+A new layout is planned and reviewed once: the first packet with it says **Needs review**, and the others wait. When
+its layout is saved, they convert by themselves.
+
 ## Showing it to a client
 
 `python scripts/run_demo.py` starts the app from clean data (see [docs/DEMO.md](docs/DEMO.md)); your own
@@ -106,9 +114,10 @@ app/
   main.py            FastAPI app and routes
   security.py        The check before every request: signed in, size limit, response headers
   worker.py          The line of packets being worked on; puts them back after a crash or restart
+  batches.py         Packets uploaded together: which one is reviewed for a new layout
   accounts.py        People, passwords, sessions; also the command that adds the first admin
   account_routes.py  Sign-in, own password, "My packets" and the admin page
-  packets.py         Packet history
+  packets.py         Lists of packets: history and batches
   db.py              SQLite file for accounts, sessions and history
   config.py          Settings (env vars, limits, floors)
   jobs.py            Per-job working directory and state (job.json)

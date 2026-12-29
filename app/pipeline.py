@@ -14,7 +14,7 @@ import os
 import threading
 from pathlib import Path
 
-from app import subjects, weeks
+from app import batches, subjects, weeks
 from app.ai_client import AiError, build_metadata, draft_rulebook, revise_rulebook
 from app.config import settings
 from app.fingerprint import build_fingerprint, extract_blocks
@@ -27,6 +27,7 @@ from app.validate_out import OutputReport, validate_output
 
 log = logging.getLogger(__name__)
 _store_lock = threading.Lock()
+_plan_lock = threading.Lock()  # deciding who plans a new layout, and saving one
 
 SERVABLE = (State.OUTPUT_VALIDATED, State.DELIVERED)
 
@@ -117,7 +118,6 @@ def _convert(job: Job, rulebook: dict) -> None:
 
 def _draft(job: Job) -> None:
     """Ask the AI for a draft from structure metadata only. The draft lives in the job, not the store."""
-    _set(job, State.RULEBOOK_DRAFTING)
     try:
         draft = draft_rulebook(_metadata(job))
     except AiError as e:
@@ -139,7 +139,7 @@ def accept(job: Job, input_path: Path) -> None:
 
 
 def check_process(job: Job) -> None:
-    if job.state not in (State.VALIDATED, State.FINGERPRINTED) or job.rulebook_id:
+    if job.state not in (State.VALIDATED, State.FINGERPRINTED, State.LAYOUT_WAITING) or job.rulebook_id:
         raise StateError("There is nothing to retry for this job.")
 
 
@@ -148,11 +148,17 @@ def process(job: Job) -> Job:
     check_process(job)
     job.messages = []
     fingerprint = build_fingerprint(extract_blocks(_input_path(job)))
+    job.layout = fingerprint.hash
     _set(job, State.FINGERPRINTED)
 
-    rulebook = lookup_approved(fingerprint, settings.rulebooks_dir)
+    with _plan_lock:
+        rulebook = lookup_approved(fingerprint, settings.rulebooks_dir)
+        if rulebook is None:
+            waits = batches.leader(job) is not None
+            _set(job, State.LAYOUT_WAITING if waits else State.RULEBOOK_DRAFTING)
     if rulebook is None:
-        _draft(job)
+        if not waits:
+            _draft(job)
         return job
     job.rulebook_id, job.rulebook_version, job.rulebook_status = rulebook["rulebook_id"], rulebook["version"], "approved"
     _convert(job, rulebook)
@@ -230,8 +236,9 @@ def approve_output(job: Job) -> Job:
     """The user accepted the real output ("Looks good"): only now is the rulebook approved."""
     if job.state not in SERVABLE or job.rulebook_status != "draft":
         raise StateError("There is no new layout waiting for approval on this job.")
-    promote(job.rulebook_id, job.rulebook_version, settings.rulebooks_dir)
-    job.rulebook_status = "approved"
-    job.messages.append("This layout is saved. The next packet with this layout will convert automatically.")
-    save_job(job)
+    with _plan_lock:  # a packet of the same batch either waits already, or finds the saved layout
+        promote(job.rulebook_id, job.rulebook_version, settings.rulebooks_dir)
+        job.rulebook_status = "approved"
+        job.messages.append("This layout is saved. The next packet with this layout will convert automatically.")
+        save_job(job)
     return job

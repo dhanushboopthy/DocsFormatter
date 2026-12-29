@@ -33,7 +33,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app import pipeline  # noqa: E402
+from app import pipeline, weeks  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.jobs import State, create_job  # noqa: E402
 from app.validate_out import OutputError, convert_to_pdf, count_pdf_pages  # noqa: E402
@@ -71,12 +71,10 @@ def find_packets(folder: Path) -> tuple[list[Path], dict[str, Path]]:
 def form_for(name: str) -> dict:
     """Level and week as written in a file or folder name such as "Level B/Week_12 prefixes.docx"."""
     level = re.search(r"level[\s_-]*([KABCD])(?![a-z])", name, re.I)
-    week = re.search(r"week[\s_-]*(\d{1,2})(?!\d)", name, re.I)
-    number = int(week.group(1)) if week else settings.week_min
     return {
         "level": level.group(1).upper() if level else "D",
         "subject": "ELA",
-        "week": min(max(number, settings.week_min), settings.week_max),
+        "week": weeks.in_name(name) or settings.week_min,
         "watermark": "default",
     }
 

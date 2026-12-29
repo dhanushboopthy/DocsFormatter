@@ -114,7 +114,7 @@ def test_finished_versions_are_compared_not_converted(folder, tmp_path, monkeypa
 
 @pytest.mark.parametrize("name, level, week", [
     ("Level K/Week_12 x.docx", "K", 12), ("#Week1_LevelD_ELA.docx", "D", 1), ("level-b week-3.docx", "B", 3),
-    ("ELA Grade 4.docx", "D", 1), ("Level Design week 99.docx", "D", 52),
+    ("ELA Grade 4.docx", "D", 1), ("Level Design week 99.docx", "D", 1),
 ])
 def test_level_and_week_come_from_the_name(name, level, week):
     form = script.form_for(name)

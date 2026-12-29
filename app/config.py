@@ -16,6 +16,7 @@ class Settings(BaseSettings):
 
     max_upload_mb: int = 25
     max_watermark_mb: int = 5
+    max_batch: int = 30  # packets uploaded together
     max_uncompressed_mb: int = 200
     max_xml_mb: int = 10  # all XML parts together; the client's sample packet has 0.2 MB
     max_zip_entries: int = 500

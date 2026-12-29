@@ -3,6 +3,7 @@
 // the preview HTML (ours, escaped) is shown in a sandboxed iframe.
 
 import { $, api, postJson, request, show, showPerson } from "./api.js";
+import { chooseFiles, chosenFiles, closeBatch, missingWeek, openBatch, sendBatch, setTools } from "./batch.js";
 
 const OUTPUT_STATES = ["OUTPUT_VALIDATED", "DELIVERED"];
 const RETRY_STATES = ["VALIDATED", "FINGERPRINTED"];  // uploaded, but neither planned nor converted
@@ -11,6 +12,7 @@ const form = $("upload-form");
 
 let job = null;
 let justSaved = false;
+let maxBatch = 30;
 
 // ---- helpers ---------------------------------------------------------------------------------
 
@@ -104,6 +106,13 @@ function renderOutput() {
 
 async function render(next) {
   job = next;
+  if (job.state === "LAYOUT_WAITING" && job.batch) {  // nothing to see here: another packet is reviewed first
+    location.hash = `batch-${job.batch}`;
+    return;
+  }
+  closeBatch();
+  show("batch-back", Boolean(job.batch));
+  $("batch-back").firstElementChild.href = `#batch-${job.batch}`;
   const pending = job.state === "PREVIEW_PENDING";
   const output = OUTPUT_STATES.includes(job.state);
   const draft = Boolean(job.rulebook) && job.rulebook.status === "draft";
@@ -117,7 +126,10 @@ async function render(next) {
   show("save-layout", output && draft);
   show("start-over", pending || output);
   show("saved-note", justSaved);
-  if (justSaved) $("saved-note").textContent = job.messages[job.messages.length - 1] || "This layout is saved.";
+  if (justSaved) {
+    $("saved-note").textContent = (job.messages[job.messages.length - 1] || "This layout is saved.")
+      + (job.batch ? " Packets uploaded together with this one that have the same layout are being converted now." : "");
+  }
   renderSteps(output ? "nav-result" : pending ? "nav-review" : "nav-upload");
   // Kept in the address, so a refresh returns to this packet instead of losing it.
   history.replaceState(null, "", pending || output || canRetry ? `#${job.id}` : location.pathname);
@@ -174,9 +186,10 @@ form.addEventListener("submit", async (e) => {
   if (!form.file.files.length) { setStatus("Please choose a .docx file.", true); return; }
   // Convert sits beside the folded details, so an empty field may not have been seen yet.
   const customMark = form.watermark.value === "custom";
+  const many = chosenFiles().length > 0;
   const missing = [
     [form.subject, "Please enter the subject in Packet details.", !form.subject.value.trim()],
-    [form.week, "Please enter the week (1 to 52) in Packet details.", !form.week.value.trim()],
+    [form.week, "Please enter the week (1 to 52) in Packet details.", !many && !form.week.value.trim()],
     [form.watermark_image, "Please choose a watermark image in Packet details.", customMark && !form.watermark_image.files.length],
   ].find(([, , empty]) => empty);
   if (missing) {
@@ -189,6 +202,19 @@ form.addEventListener("submit", async (e) => {
   if (!customMark) body.delete("watermark_image");  // a picture is only sent when it is used
   justSaved = false;
   show("retry", false);
+  if (many) {
+    const row = missingWeek();
+    if (row) {
+      row.input.focus();
+      setStatus(`Please enter the week (1 to 52) of "${row.file.name}".`, true);
+      return;
+    }
+    ["file", "week"].forEach((name) => body.delete(name));  // each packet has its own
+    setStatus("");
+    await sendBatch([...body]);
+    loadOptions();
+    return;
+  }
   setStatus("Uploading and checking your packet. This can take up to a minute.");
   await run(() => api("/api/jobs", { method: "POST", body }));
   loadOptions();  // a subject that just converted is suggested from now on
@@ -197,8 +223,10 @@ form.addEventListener("submit", async (e) => {
 $("start-over").addEventListener("click", () => {
   job = null;
   justSaved = false;
-  ["step-preview", "step-output", "step-chat", "retry", "start-over"].forEach((id) => show(id, false));
+  closeBatch();
+  ["step-preview", "step-output", "step-chat", "retry", "start-over", "batch-back"].forEach((id) => show(id, false));
   show("step-upload", true);
+  setStatus("");
   renderSteps("nav-upload");
   history.replaceState(null, "", location.pathname);
   $("chat-error").textContent = "";
@@ -270,8 +298,8 @@ function syncSummary() {
   const mark = { default: "default watermark", custom: "own watermark", none: "no watermark" }[form.watermark.value];
   $("details-summary").textContent = [
     `Level ${form.level.value}`, form.subject.value.trim() || "no subject",
-    form.week.value ? `Week ${form.week.value}` : "no week", mark,
-  ].join(", ");
+    chosenFiles().length ? "" : form.week.value ? `Week ${form.week.value}` : "no week", mark,
+  ].filter(Boolean).join(", ");
 }
 
 function fileSize(bytes) {
@@ -283,6 +311,11 @@ const emptyDrop = { name: [...$("file-name").childNodes], hint: $("drop-hint").t
 // Runs on change and on load: browsers such as Firefox keep a chosen file across a reload
 // without firing `change`. Only a real change clears the message: on load it may be one just shown.
 function syncFile(changed = false) {
+  const many = form.file.files.length > 1;
+  show("week-field", !many);
+  $("convert").textContent = "Convert";
+  if (many) { syncFiles(); return; }
+  chooseFiles([]);
   const file = form.file.files[0];
   const isDocx = Boolean(file) && file.name.toLowerCase().endsWith(".docx");
   if (file && !isDocx) setStatus(`"${file.name}" is not a Word file. Please choose a .docx packet.`, true);
@@ -294,6 +327,27 @@ function syncFile(changed = false) {
   show("upload-actions", isDocx);
   if (!isDocx) setDetailsOpen(false);
   if (isDocx) suggestWeek(file);
+  syncSummary();
+}
+
+// Several files: one level, subject and watermark for all, and a week for each in the list.
+function syncFiles() {
+  const all = [...form.file.files];
+  const docx = all.filter((f) => f.name.toLowerCase().endsWith(".docx"));
+  const others = all.filter((f) => !docx.includes(f)).map((f) => `"${f.name}"`);
+  const tooMany = docx.length > maxBatch;
+  const usable = docx.length > 0 && !tooMany;
+  if (tooMany) setStatus(`You chose ${docx.length} packets. At most ${maxBatch} can be converted together.`, true);
+  else if (others.length) setStatus(`Left out, as only Word files (.docx) can be converted: ${others.join(", ")}.`, true);
+  else setStatus("");
+  chooseFiles(usable ? docx : []);
+  $("drop").classList.toggle("chosen", usable);
+  $("file-name").replaceChildren(...(usable ? [`${docx.length} packets chosen`] : emptyDrop.name));
+  $("drop-hint").textContent = usable ? "Select to choose different files." : emptyDrop.hint;
+  $("convert").textContent = `Convert ${docx.length} packets`;
+  show("retry", false);
+  show("upload-actions", usable);
+  if (!usable) setDetailsOpen(false);
   syncSummary();
 }
 
@@ -337,6 +391,7 @@ async function loadOptions() {
   let options;
   try { options = await api("/api/options"); } catch (err) { setStatus(err.message, true); return; }
   const { levels, subjects } = options;
+  maxBatch = options.max_batch;
   const chosen = $("level").value;  // refreshed after each conversion: keep the user's level
   $("level").replaceChildren(...levels.map((l) => new Option(l, l)));
   if (levels.includes(chosen)) $("level").value = chosen;
@@ -346,8 +401,31 @@ async function loadOptions() {
   syncSummary();
 }
 
+setTools({
+  download: (id) => openFile(id, "docx"),
+  status: setStatus,
+  enter() {
+    job = null;
+    justSaved = false;
+    ["step-upload", "step-preview", "step-output", "step-chat", "retry", "batch-back"].forEach((id) => show(id, false));
+    show("start-over", true);
+    renderSteps("nav-result");
+    setStatus("");
+  },
+});
+
 async function resume() {
   const id = location.hash.slice(1);
+  if (/^batch-[0-9a-f]{32}$/.test(id)) {
+    try {
+      await openBatch(id.slice(6));
+    } catch (err) {
+      if (err.status !== 404) { setStatus(err.message, true); return; }
+      $("start-over").click();
+      setStatus("Those packets are no longer on the server. Please upload them again.", true);
+    }
+    return;
+  }
   if (!/^[0-9a-f]{32}$/.test(id)) return;
   show("step-upload", false);
   await run(async () => {

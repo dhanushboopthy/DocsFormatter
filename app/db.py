@@ -13,9 +13,9 @@ from pathlib import Path
 
 from app.config import settings
 
-VERSION = 1
-SCHEMA = f"""
-CREATE TABLE IF NOT EXISTS users (
+# One entry per version of the database. Never change an entry that has been released: add the next one.
+UPGRADES = ("""
+CREATE TABLE users (
   id INTEGER PRIMARY KEY,
   email TEXT NOT NULL UNIQUE,              -- lower case
   name TEXT NOT NULL,
@@ -25,23 +25,35 @@ CREATE TABLE IF NOT EXISTS users (
   must_change INTEGER NOT NULL DEFAULT 1,  -- still has the temporary password
   created_at REAL NOT NULL
 );
-CREATE TABLE IF NOT EXISTS sessions (
+CREATE TABLE sessions (
   token_hash TEXT PRIMARY KEY,             -- never the token itself
   user_id INTEGER NOT NULL REFERENCES users(id),
   created_at REAL NOT NULL,
   seen_at REAL NOT NULL
 );
-CREATE TABLE IF NOT EXISTS sign_in_attempts (email TEXT NOT NULL, at REAL NOT NULL);
-CREATE INDEX IF NOT EXISTS sign_in_attempts_email ON sign_in_attempts(email, at);
-CREATE TABLE IF NOT EXISTS packets (
+CREATE TABLE sign_in_attempts (email TEXT NOT NULL, at REAL NOT NULL);
+CREATE INDEX sign_in_attempts_email ON sign_in_attempts(email, at);
+CREATE TABLE packets (
   job_id TEXT PRIMARY KEY,
   user_id INTEGER REFERENCES users(id),    -- NULL when sign-in is off
   file_name TEXT, level TEXT, subject TEXT, week INTEGER,
   created_at REAL NOT NULL
 );
-CREATE INDEX IF NOT EXISTS packets_user ON packets(user_id, created_at);
-PRAGMA user_version = {VERSION};
-"""
+CREATE INDEX packets_user ON packets(user_id, created_at)
+""", """
+ALTER TABLE packets ADD COLUMN batch TEXT; -- packets uploaded together share a random id
+CREATE INDEX packets_batch ON packets(batch)
+""")
+
+
+def _upgrade(db: sqlite3.Connection) -> None:
+    db.execute("BEGIN IMMEDIATE")  # only one of several requests at the first start does it
+    done = db.execute("PRAGMA user_version").fetchone()[0]
+    for number, statements in enumerate(UPGRADES[done:], done + 1):
+        for statement in statements.split(";"):
+            db.execute(statement)
+        db.execute(f"PRAGMA user_version = {number}")
+    db.commit()
 
 
 @contextmanager
@@ -54,8 +66,8 @@ def connect() -> Iterator[sqlite3.Connection]:
     db.row_factory = sqlite3.Row
     try:
         db.execute("PRAGMA foreign_keys = ON")
-        if db.execute("PRAGMA user_version").fetchone()[0] < VERSION:
-            db.executescript(SCHEMA)
+        if db.execute("PRAGMA user_version").fetchone()[0] < len(UPGRADES):
+            _upgrade(db)
         with db:
             yield db
     finally:
