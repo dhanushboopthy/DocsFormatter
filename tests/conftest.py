@@ -1,3 +1,4 @@
+import os
 import zipfile
 from pathlib import Path
 
@@ -25,6 +26,18 @@ ROOT_RELS = (
     'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
     'Target="word/document.xml"/></Relationships>'
 )
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """With NO_SKIPS=1, as on GitHub, a skipped test counts as failed: a green tick must mean that it all ran."""
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    if os.environ.get("NO_SKIPS") != "1" or exitstatus != 0 or reporter is None:
+        return
+    # One test finds out by itself that it can prove nothing with some versions of LibreOffice.
+    skipped = [r for r in reporter.stats.get("skipped", []) if "nothing is proven" not in str(r.longrepr)]
+    if skipped:
+        reporter.write_line(f"\n{len(skipped)} test(s) were skipped, which NO_SKIPS does not allow.", red=True)
+        session.exitstatus = 1
 
 
 def body_xml(text: str = "Hello") -> str:
@@ -86,10 +99,17 @@ def committed_rulebook() -> dict:
 SKIN = ROOT / "skin" / "template.docx"
 
 
+def _made_up(file: Path) -> bool:
+    """The client's files are not in git: without them, or with MADE_FILES=1, made-up ones are used."""
+    return os.environ.get("MADE_FILES") == "1" or not file.exists()
+
+
 @pytest.fixture(scope="session")
-def skin_path() -> Path:
-    if not SKIN.exists():
-        pytest.skip("skin/template.docx not present")
+def skin_path(tmp_path_factory) -> Path:
+    if _made_up(SKIN):
+        import made_files
+
+        return made_files.make_template(tmp_path_factory.mktemp("made") / "template.docx")
     return SKIN
 
 
@@ -159,9 +179,11 @@ def page(browser, server):
 
 
 @pytest.fixture(scope="session")
-def old_sample() -> Path:
-    if not OLD_SAMPLE.exists():
-        pytest.skip("sample Old.docx not present")
+def old_sample(tmp_path_factory) -> Path:
+    if _made_up(OLD_SAMPLE):
+        import made_files
+
+        return made_files.make_packet(tmp_path_factory.mktemp("made") / made_files.PACKET_NAME)
     return OLD_SAMPLE
 
 

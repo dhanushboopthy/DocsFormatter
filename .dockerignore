@@ -1,6 +1,7 @@
 # Allow-list: client files, .env and local data can never reach the image by accident.
 *
 !pyproject.toml
+!constraints.txt
 !app
 !rulebooks/ela_prefix_spelling.v1.json
 **/__pycache__

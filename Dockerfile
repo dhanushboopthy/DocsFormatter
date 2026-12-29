@@ -6,9 +6,9 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /srv
-COPY pyproject.toml ./
+COPY pyproject.toml constraints.txt ./
 COPY app ./app
-RUN pip install --no-cache-dir . && rm -rf build ./*.egg-info
+RUN pip install --no-cache-dir -c constraints.txt . && rm -rf build ./*.egg-info
 COPY rulebooks/ela_prefix_spelling.v1.json ./rulebooks/
 
 RUN useradd --create-home app && mkdir -p var/jobs skin && chown -R app:app var rulebooks

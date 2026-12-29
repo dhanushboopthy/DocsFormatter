@@ -1,5 +1,7 @@
 """Piece 4a: package round trip, and Level / Subject / Week in the default header and footer."""
 
+import re
+
 import pytest
 from lxml import etree
 
@@ -65,7 +67,8 @@ def test_page_number_field_and_copyright_survive(skin_parts):
     out = apply_header_footer(skin_parts, FORM)
     footer = out["word/footer2.xml"]
     assert b"PAGE" in footer
-    assert "Matrix Square Education" in all_text(footer)
+    before = all_text(skin_parts["word/footer2.xml"])
+    assert "©" in before and all_text(footer) == re.sub(r"Week\s+\d+", f"Week {FORM.week}", before)
 
 
 # ---- everything else is untouched ------------------------------------------------------------

@@ -29,7 +29,8 @@ def test_not_a_zip_rejected(tmp_path):
 
 def test_truncated_zip_rejected(old_sample, tmp_path):
     p = tmp_path / "t.docx"
-    p.write_bytes(old_sample.read_bytes()[:5000])
+    whole = old_sample.read_bytes()
+    p.write_bytes(whole[:len(whole) // 2])
     r = validate_input(p)
     assert not r.ok
 
