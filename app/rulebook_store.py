@@ -54,6 +54,7 @@ def lookup_approved(fp: Fingerprint, rulebooks_dir: Path) -> dict | None:
     found = [
         rb for rb in _all(rulebooks_dir)
         if rb["status"] == "approved" and matches(fp, tuple(rb["fingerprint"]["roles"]))
+        and not _off_path(rb["rulebook_id"], rulebooks_dir).exists()
     ]
     return max(found, key=lambda rb: rb["version"]) if found else None
 
@@ -83,4 +84,35 @@ def promote(rulebook_id: str, version: int, rulebooks_dir: Path) -> dict:
     if not path.exists():
         raise FileNotFoundError(f"{path.name} not found")
     _status_path(rulebook_id, version, rulebooks_dir).write_text(json.dumps({"status": "approved"}) + "\n")
+    _off_path(rulebook_id, rulebooks_dir).unlink(missing_ok=True)  # a newly approved version is meant to be used
     return _load(path)
+
+
+# ---- managing saved layouts (admin page) ---------------------------------------------------------
+
+def _off_path(rulebook_id: str, rulebooks_dir: Path) -> Path:
+    """An empty marker file. It covers every version, so switching a layout off never revives an older one."""
+    return rulebooks_dir / f"{rulebook_id}.off"
+
+
+def layouts(rulebooks_dir: Path) -> list[dict]:
+    """Each layout with an approved version: its newest one, and whether it is switched on."""
+    newest: dict[str, dict] = {}
+    for rb in _all(rulebooks_dir):
+        if rb["status"] == "approved" and rb["version"] >= newest.get(rb["rulebook_id"], rb)["version"]:
+            newest[rb["rulebook_id"]] = rb
+    return [{
+        "id": rid, "version": rb["version"], "roles": rb["fingerprint"]["roles"],
+        "saved_at": _path(rid, rb["version"], rulebooks_dir).stat().st_mtime,
+        "on": not _off_path(rid, rulebooks_dir).exists(),
+    } for rid, rb in sorted(newest.items())]
+
+
+def switch(rulebook_id: str, on: bool, rulebooks_dir: Path) -> None:
+    """Use or stop using a saved layout. Its files stay. Raises LookupError for an unknown one."""
+    if rulebook_id not in {x["id"] for x in layouts(rulebooks_dir)}:
+        raise LookupError(rulebook_id)
+    if on:
+        _off_path(rulebook_id, rulebooks_dir).unlink(missing_ok=True)
+    else:
+        _off_path(rulebook_id, rulebooks_dir).touch()

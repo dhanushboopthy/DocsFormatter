@@ -28,6 +28,7 @@ class State(str, Enum):
     UPLOADED = "UPLOADED"
     VALIDATED = "VALIDATED"
     FINGERPRINTED = "FINGERPRINTED"
+    LAYOUT_WAITING = "LAYOUT_WAITING"  # another packet of the batch has the same new layout (app/batches.py)
     RULEBOOK_DRAFTING = "RULEBOOK_DRAFTING"
     PREVIEW_PENDING = "PREVIEW_PENDING"
     PREVIEW_APPROVED = "PREVIEW_APPROVED"
@@ -52,6 +53,17 @@ class Job:
     rulebook_status: str | None = None          # "draft" until the user approves the real output
     chat: list[dict] = field(default_factory=list)  # [{"from": "user" | "system", "text": ...}]
     file_name: str | None = None                # the uploaded file's own name, for the week suggestion
+    notice: str | None = None                   # why the last action did not happen (see app/worker.py)
+    batch: str | None = None                    # id shared by packets uploaded together
+    layout: str | None = None                   # fingerprint hash, to compare packets of a batch
+    result: str | None = None                   # name of the result files, new for each conversion, see result_file
+    working: str | None = None                  # not saved: worker.status, read before the rest of the job
+    owner: int | None = None                    # who uploaded it (accounts.User.id); None when sign-in is off
+
+    def result_file(self, kind: str) -> Path:
+        """The converted file ("docx" or "pdf"). Its name is saved with the job, so the job and its file
+        always belong together, also when the job is put back to an earlier version."""
+        return self.dir / f"{self.result or 'output'}.{kind}"  # "output": converted before results had names
 
 
 def create_job(jobs_dir: Path) -> Job:
@@ -77,6 +89,11 @@ def save_job(job: Job) -> None:
         "rulebook_status": job.rulebook_status,
         "chat": job.chat,
         "file_name": job.file_name,
+        "owner": job.owner,
+        "notice": job.notice,
+        "batch": job.batch,
+        "layout": job.layout,
+        "result": job.result,
     }
     # Replaced in one step, as other requests may read or save the same job meanwhile.
     tmp = job.dir / f"job.json.{uuid.uuid4().hex}.tmp"
@@ -99,7 +116,9 @@ def load_job(jobs_dir: Path, job_id: str) -> Job:
         rulebook_version=data["rulebook_version"], report=data.get("report", {}),
         input_file=data.get("input_file"), draft=data.get("draft"),
         rulebook_status=data.get("rulebook_status"), chat=data.get("chat", []),
-        file_name=data.get("file_name"),
+        file_name=data.get("file_name"), owner=data.get("owner"),
+        notice=data.get("notice"), batch=data.get("batch"), layout=data.get("layout"),
+        result=data.get("result"),
     )
 
 

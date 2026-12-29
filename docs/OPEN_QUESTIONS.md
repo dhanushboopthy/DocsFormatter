@@ -29,8 +29,8 @@ Status of the blockers is in [POC_BLOCKERS.md](POC_BLOCKERS.md).
    metadata is sent to the AI, never document text (proven by tests).
 8. **Deployment.** Local tool, shared internal server, or cloud? This sets auth needs and where the
    OpenRouter key lives.
-   *Now:* undecided. The container image runs in any of these. Sign-in is an optional shared list
-   (`APP_USERS`); individual accounts are wanted later.
+   *Now:* one small server running the container image. Each person has an account with email and password,
+   added by an admin.
 9. **Model choice.** Which OpenRouter model should be used for rulebook drafting?
    *In the POC:* built and tested against a mock and a simulated model; **never run against a real model**
    because no key or model name has been supplied yet.

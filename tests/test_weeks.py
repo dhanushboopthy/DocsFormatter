@@ -15,6 +15,19 @@ def test_a_new_name_starts_at_week_one():
     assert next_week("Grade 4 Packet.docx") == 1
 
 
+@pytest.mark.parametrize("name, week", [
+    ("Week 3 prefixes.docx", 3), ("#Week12_LevelD_ELA.docx", 12), ("level-b WEEK-07.docx", 7),
+    ("Week 99.docx", 1), ("Week 0.docx", 1), ("Week 2026.docx", 1), ("Weekly 5.docx", 1),
+])
+def test_a_new_name_starts_at_the_week_written_in_it(name, week):
+    assert next_week(name) == week
+
+
+def test_what_was_converted_counts_more_than_the_name():
+    record("Week 3 prefixes.docx", 3)
+    assert next_week("Week 3 prefixes.docx") == 4
+
+
 def test_after_a_conversion_the_same_name_gets_the_next_week():
     record("Grade 4 Packet.docx", 1)
     assert next_week("Grade 4 Packet.docx") == 2

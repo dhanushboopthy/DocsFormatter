@@ -22,6 +22,11 @@ def path(name: str) -> Path:
     return Path(settings.jobs_dir).parent / name
 
 
+def own(name: str, owner: int | None) -> str:
+    """The person's own copy of a file: weeks.json becomes weeks-7.json. Unchanged when sign-in is off."""
+    return name if owner is None else name.replace(".json", f"-{owner}.json")
+
+
 def read(name: str, default: T) -> T:
     try:
         data = json.loads(path(name).read_text())

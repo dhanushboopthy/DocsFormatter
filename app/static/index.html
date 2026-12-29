@@ -12,6 +12,11 @@
     <img src="/static/icon.svg" alt="" width="24" height="24">
     <h1>ELA Packet Formatter</h1>
     <button id="start-over" type="button" class="appbar-action" hidden>New packet</button>
+    <div id="account" class="account" hidden>
+      <a id="manage" class="button appbar-action" href="/admin" hidden>Manage</a>
+      <span id="person"></span>
+      <button id="sign-out" type="button" class="appbar-action">Sign out</button>
+    </div>
   </header>
 
   <main>
@@ -30,13 +35,14 @@
       <p class="lead">Upload the plain Word file and get it back in the house style.</p>
       <form id="upload-form" novalidate>
         <label class="drop" id="drop">
-          <input type="file" name="file" accept=".docx" aria-describedby="drop-hint">
+          <input type="file" name="file" accept=".docx" multiple aria-describedby="drop-hint">
           <svg class="doc" viewBox="0 0 32 32" aria-hidden="true"><path d="M8 3h11l7 7v17a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" fill="#fff" stroke="currentColor" stroke-width="1.5"/><path d="M19 3v5a2 2 0 0 0 2 2h5M11 16h10M11 20h10M11 24h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
           <span class="drop-text">
-            <strong id="file-name">Drop a packet here, or <span class="link">browse</span></strong>
-            <span id="drop-hint">Word document (.docx), up to 25 MB</span>
+            <strong id="file-name">Drop packets here, or <span class="link">browse</span></strong>
+            <span id="drop-hint">One or more Word documents (.docx), up to 25 MB each</span>
           </span>
         </label>
+        <ul id="file-list" class="file-list" hidden></ul>
 
         <div id="upload-actions" class="actions" hidden>
           <button id="details-toggle" type="button" class="secondary toggle" aria-expanded="false" aria-controls="packet-details">
@@ -44,7 +50,7 @@
             <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
           <span id="details-summary" class="summary"></span>
-          <button type="submit">Convert</button>
+          <button id="convert" type="submit">Convert</button>
         </div>
 
         <div id="packet-details" hidden>
@@ -57,7 +63,7 @@
                      autocomplete="off" placeholder="e.g. ELA, Math">
               <datalist id="subject-options"></datalist>
             </label>
-            <label>Week
+            <label id="week-field">Week
               <input type="number" name="week" min="1" max="52" placeholder="1 to 52">
             </label>
           </div>
@@ -76,6 +82,25 @@
         </div>
       </form>
     </section>
+
+    <section id="my-packets" class="card">
+      <h2>My packets</h2>
+      <p id="no-packets" class="hint">Packets you convert are listed here.</p>
+      <ul id="packet-list" class="packet-list"></ul>
+    </section>
+
+    <section id="step-batch" class="card" hidden>
+      <div class="card-head">
+        <div>
+          <h2 id="batch-title"></h2>
+          <p id="batch-summary" class="lead" role="status"></p>
+        </div>
+        <button id="batch-zip" type="button" disabled>Download all</button>
+      </div>
+      <ul id="batch-list" class="packet-list"></ul>
+    </section>
+
+    <p id="batch-back" hidden><a href="#">Back to all packets</a></p>
 
     <div class="workspace">
       <section id="step-preview" class="card" hidden>
@@ -108,7 +133,7 @@
         </div>
         <ul id="validation"></ul>
         <div id="save-layout" class="callout" hidden>
-          <p><strong>Use this layout again?</strong> Save it and packets built the same way will convert without a review.</p>
+          <p><strong>Use this layout again?</strong> <span id="save-layout-why"></span></p>
           <button id="approve-output" type="button" class="secondary">Save this layout</button>
         </div>
         <p id="saved-note" class="message ok" role="status" hidden></p>

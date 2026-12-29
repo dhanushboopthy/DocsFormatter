@@ -2,7 +2,8 @@
 
 `clean` normalises and checks a typed subject. `suggestions` are the configured subjects followed by
 every subject that has converted successfully, each listed once (case ignored, first spelling kept).
-Stored as subjects.json beside the jobs directory (var/subjects.json by default).
+Stored as subjects.json beside the jobs directory (var/subjects.json by default), one file per person when
+sign-in is on.
 """
 
 from __future__ import annotations
@@ -40,10 +41,10 @@ def _unique(values: list[str]) -> list[str]:
     return out
 
 
-def suggestions() -> list[str]:
-    return _unique([*settings.subjects, *json_store.read(_FILE, [])])
+def suggestions(owner: int | None = None) -> list[str]:
+    return _unique([*settings.subjects, *json_store.read(json_store.own(_FILE, owner), [])])
 
 
-def record(subject: str) -> None:
-    """Note that `subject` converted successfully, so it is suggested from now on."""
-    json_store.update(_FILE, [], lambda data: _unique([*data, subject]))
+def record(subject: str, owner: int | None = None) -> None:
+    """Note that `subject` converted successfully, so it is suggested to this person from now on."""
+    json_store.update(json_store.own(_FILE, owner), [],lambda data: _unique([*data, subject]))

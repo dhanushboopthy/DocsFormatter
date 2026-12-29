@@ -1,7 +1,7 @@
 """FastAPI app. Routes mirror docs/DESIGN.md section 10.
 
 Errors: 422 bad form values or an AI refusal, 400 bad upload, 409 action not allowed in this state,
-404 unknown job. Processing runs inside the request (quick POC); the UI shows progress.
+404 unknown job. A request only gets the work in line (app/worker.py); the page asks for the job until it is done.
 """
 
 from __future__ import annotations
@@ -10,18 +10,22 @@ import asyncio
 import logging
 import os
 import shutil
+import sqlite3
+import tempfile
+import time
+import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import pipeline, subjects, weeks
-from app.ai_client import AiError
+from app import account_routes, accounts, batches, packets, pipeline, subjects, weeks, worker
 from app.config import settings
-from app.jobs import Job, State, create_job, delete_job, load_job, purge_old, save_job
+from app.jobs import Job, State, create_job, delete_job, purge_old, save_job
 from app.security import guard
 from app.watermark import MODES as WATERMARK_MODES
 from app.watermark import ImageInfo, check_complete, image_info
@@ -36,20 +40,25 @@ async def _purge_forever() -> None:
             deleted = await asyncio.to_thread(purge_old, settings.jobs_dir, settings.job_ttl_hours)
             if deleted:
                 log.warning("deleted %d job(s) older than %g hours", deleted, settings.job_ttl_hours)
-        except OSError:
-            log.exception("could not clean up old jobs")  # try again next hour
+            await asyncio.to_thread(accounts.purge)
+            await asyncio.to_thread(packets.purge, settings.history_days)
+        except (OSError, sqlite3.Error):
+            log.exception("clean-up failed")  # try again next hour
         await asyncio.sleep(PURGE_EVERY_S)
 
 
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
+    await asyncio.to_thread(worker.start)
     task = asyncio.create_task(_purge_forever())
     yield
     task.cancel()
+    worker.stop()
 
 
 app = FastAPI(title="ELA Packet Formatter", version="0.1.0", lifespan=_lifespan)
 app.middleware("http")(guard)
+app.include_router(account_routes.router)
 
 STATIC_DIR = Path(__file__).parent / "static"
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -66,21 +75,36 @@ async def _unexpected(_: Request, exc: Exception) -> JSONResponse:
     return JSONResponse({"detail": "Something went wrong on the server. Please try again."}, status_code=500)
 
 
-def _job_or_404(job_id: str) -> Job:
+@app.exception_handler(accounts.Busy)
+async def _busy(_: Request, exc: accounts.Busy) -> JSONResponse:
+    return JSONResponse({"detail": "Many people are signing in right now. Please try again in a moment."},
+                        status_code=503, headers={"Retry-After": "2"})
+
+
+def own_job(job_id: str, request: Request) -> Job:
+    """The job in the path. Every route with a job id must get it from here: someone else's job answers
+    like one that does not exist."""
     try:
-        job = load_job(settings.jobs_dir, job_id)
+        job = worker.load(job_id)
+        if settings.sign_in and job.owner != request.state.user.id:
+            raise FileNotFoundError(job_id)
         os.utime(job.dir / "job.json")  # retention counts from the last use, and this is one
     except (ValueError, FileNotFoundError):
         raise HTTPException(status_code=404, detail="job not found")
     return job
 
 
+OwnJob = Annotated[Job, Depends(own_job)]
+
+
 def _job_response(job: Job) -> dict:
-    servable = job.state in SERVABLE
+    servable = job.state in SERVABLE and not job.working
     base = f"/api/jobs/{job.id}"
     return {
         "id": job.id,
         "state": job.state.value,
+        "working": job.working,  # "waiting", "working" or null
+        "notice": job.notice,
         "messages": job.messages,
         "report": job.report or None,
         "rulebook": (
@@ -91,10 +115,11 @@ def _job_response(job: Job) -> dict:
         "chat": job.chat,
         "watermark": job.form.get("watermark", "default"),
         "file_name": job.file_name,
+        "batch": job.batch,
         "details": {k: job.form.get(k) for k in ("level", "subject", "week")},
         "downloads": {
-            "docx": f"{base}/output.docx" if servable and (job.dir / "output.docx").exists() else None,
-            "pdf": f"{base}/output.pdf" if servable and (job.dir / "output.pdf").exists() else None,
+            kind: f"{base}/output.{kind}" if servable and job.result_file(kind).exists() else None
+            for kind in ("docx", "pdf")
         },
     }
 
@@ -139,27 +164,35 @@ def healthz() -> JSONResponse:
 
 
 @app.get("/api/options")
-def options() -> dict:
-    return {"levels": list(settings.levels), "subjects": subjects.suggestions()}
+def options(request: Request) -> dict:
+    return {"levels": list(settings.levels), "subjects": subjects.suggestions(request.state.user.id),
+            "max_batch": settings.max_batch}
 
 
 @app.get("/api/weeks/next")
-def suggested_week(name: str) -> dict:
-    """The week to suggest for a file with this name: one after its last converted week, else 1."""
-    return {"week": weeks.next_week(name)}
+def suggested_week(name: str, request: Request) -> dict:
+    """The week to suggest for a file with this name: one after the person's last converted week, else 1."""
+    return {"week": weeks.next_week(name, request.state.user.id)}
 
 
 @app.post("/api/jobs")
 def create_job_route(
+    request: Request,
     file: UploadFile = File(...),
     level: str = Form(...),
     subject: str = Form(...),
     week: str = Form(...),
     watermark: str = Form("default"),
     watermark_image: UploadFile | None = File(None),
+    batch: str | None = Form(None),
 ) -> dict:
     subject, subject_error = subjects.clean(subject)
     errors = _form_errors(level, subject_error, week)
+    if batch is not None:
+        if not batches.ID.fullmatch(batch):
+            errors.append("The batch id is not valid.")
+        elif batches.size(batch, request.state.user.id) >= settings.max_batch:
+            errors.append(f"At most {settings.max_batch} packets can be uploaded together.")
     if (file.size or 0) > settings.max_upload_mb * 1024 * 1024:
         raise HTTPException(
             status_code=413, detail=f"The file is too large. Packets can be up to {settings.max_upload_mb} MB.")
@@ -175,6 +208,7 @@ def create_job_route(
 
     job = create_job(settings.jobs_dir)
     try:
+        job.owner, job.batch = request.state.user.id, batch
         job.form = {"level": level, "subject": subject, "week": int(week), "watermark": watermark}
         if picture_info:
             job.form["watermark_file"] = f"watermark.{picture_info.ext}"
@@ -184,64 +218,125 @@ def create_job_route(
         input_path = job.dir / ("input" + Path(file.filename or "").suffix.lower())
         with open(input_path, "wb") as out:
             shutil.copyfileobj(file.file, out)
-        pipeline.run(job, input_path)
+        pipeline.accept(job, input_path)
+        packets.record(job)
+        job = worker.submit(job.id, pipeline.check_process, pipeline.process, later=batch is not None)
     except pipeline.InvalidUpload as e:
         delete_job(job)  # a rejected upload is not kept
         raise HTTPException(status_code=400, detail=e.errors)
     except Exception:
         delete_job(job)  # nor is one that could not be saved or checked: the user never learns its id
+        packets.forget(job.id)
         raise
     return _job_response(job)
 
 
 @app.get("/api/jobs/{job_id}")
-def get_job(job_id: str) -> dict:
-    return _job_response(_job_or_404(job_id))
+def get_job(job: OwnJob) -> dict:
+    return _job_response(job)
 
 
-def _state_guard(action, job: Job):
-    """Run a pipeline action, mapping its errors to HTTP: wrong state 409, AI refusal 422."""
+def _state_guard(action, *args):
+    """Run an action, mapping its errors to HTTP: wrong state 409, bad input 422."""
     try:
-        return action(job)
+        return action(*args)
     except pipeline.StateError as e:
         raise HTTPException(status_code=409, detail=str(e))
-    except (AiError, ValueError) as e:
+    except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
 
 
+# The actions below answer at once with "working" set; the page asks for the job again until it is done.
+
 @app.post("/api/jobs/{job_id}/retry")
-def retry_draft(job_id: str) -> dict:
-    return _job_response(_state_guard(pipeline.retry, _job_or_404(job_id)))
+def retry(job: OwnJob) -> dict:
+    return _job_response(_state_guard(worker.submit, job.id, pipeline.check_process, pipeline.process))
 
 
 @app.get("/api/jobs/{job_id}/preview")
-def get_preview(job_id: str) -> HTMLResponse:
-    return HTMLResponse(_state_guard(pipeline.preview_html, _job_or_404(job_id)))
+def get_preview(job: OwnJob) -> HTMLResponse:
+    return HTMLResponse(_state_guard(pipeline.preview_html, job))
 
 
 @app.post("/api/jobs/{job_id}/preview/approve")
-def approve_preview(job_id: str) -> dict:
-    return _job_response(_state_guard(pipeline.approve_preview, _job_or_404(job_id)))
+def approve_preview(job: OwnJob) -> dict:
+    return _job_response(_state_guard(worker.submit, job.id, pipeline.check_approve_preview, pipeline.approve_preview))
 
 
 @app.post("/api/jobs/{job_id}/chat")
-def chat(job_id: str, body: ChatBody) -> dict:
-    return _job_response(_state_guard(lambda job: pipeline.chat(job, body.message), _job_or_404(job_id)))
+def chat(job: OwnJob, body: ChatBody) -> dict:
+    return _job_response(_state_guard(
+        worker.submit, job.id,
+        lambda j: pipeline.check_chat(j, body.message), lambda j: pipeline.chat(j, body.message)))
 
 
 @app.post("/api/jobs/{job_id}/output/approve")
-def approve_output(job_id: str) -> dict:
-    return _job_response(_state_guard(pipeline.approve_output, _job_or_404(job_id)))
+def approve_output(job: OwnJob) -> dict:
+    if job.working or worker.status(job.id):
+        raise HTTPException(status_code=409, detail="This packet is being updated. Please wait for the new result.")
+    job = _state_guard(pipeline.approve_output, job)
+    for other in batches.siblings(job):
+        if other.state is State.LAYOUT_WAITING and other.layout == job.layout:
+            _go_on(other.id)
+    return _job_response(job)
 
 
-def _download(job_id: str, filename: str, media_type: str) -> FileResponse:
-    job = _job_or_404(job_id)
+def _go_on(job_id: str) -> None:
+    """Convert a packet that waited for this layout. It may be leaving the line just now: give it a moment.
+    If it is still busy after that, its line in the batch offers "Try again"."""
+    for _ in range(20):
+        try:
+            worker.submit(job_id, pipeline.check_process, pipeline.process, later=True)
+            return
+        except pipeline.StateError:
+            time.sleep(0.05)
+        except (FileNotFoundError, ValueError):
+            return
+
+
+# ---- packets uploaded together --------------------------------------------------------------------
+
+def _own_batch(batch: str, request: Request) -> list[dict]:
+    found = packets.in_batch(batch, request.state.user.id)
+    if not found:
+        raise HTTPException(status_code=404, detail="batch not found")
+    return found
+
+
+@app.get("/api/batches/{batch}")
+def get_batch(batch: str, request: Request) -> list[dict]:
+    return _own_batch(batch, request)
+
+
+@app.get("/api/batches/{batch}/packets.zip")
+def download_batch(batch: str, request: Request) -> StreamingResponse:
+    """The Word files of every packet that is ready."""
+    ready = [e for e in _own_batch(batch, request) if e["status"] == "Ready"]
+    if not ready:
+        raise HTTPException(status_code=409, detail="None of these packets is ready yet.")
+    names: set[str] = set()
+    f = tempfile.TemporaryFile()  # it has no name on disk, so it is gone however the download ends
+    with zipfile.ZipFile(f, "w", zipfile.ZIP_STORED) as z:  # a .docx is compressed already
+        for entry in ready:
+            job = own_job(entry["id"], request)
+            name, n = _result_name(job, ".docx"), 2
+            while name.lower() in names:  # Windows and macOS do not tell upper from lower case
+                name, n = _result_name(job, f" ({n}).docx"), n + 1
+            names.add(name.lower())
+            z.write(job.result_file("docx"), name)
+    size = f.tell()
+    f.seek(0)
+    return StreamingResponse(iter(lambda: f.read(64 * 1024), b""), media_type="application/zip", headers={
+        "Content-Disposition": 'attachment; filename="Packets.zip"', "Content-Length": str(size)})
+
+
+def _download(job: Job, kind: str, media_type: str) -> FileResponse:
     if job.state not in SERVABLE:
         raise HTTPException(status_code=409, detail="the output is not available for this job")
-    path = job.dir / filename
+    path = job.result_file(kind)
     if not path.exists():
-        raise HTTPException(status_code=404, detail=f"{filename} was not produced for this job")
-    if filename.endswith(".docx") and job.state is State.OUTPUT_VALIDATED:
+        raise HTTPException(status_code=404, detail=f"output.{kind} was not produced for this job")
+    if kind == "docx" and job.state is State.OUTPUT_VALIDATED and not (job.working or worker.status(job.id)):
         job.state = State.DELIVERED
         save_job(job)
     # The PDF opens in the browser; the Word file downloads. Results can change after feedback, so no caching.
@@ -259,13 +354,13 @@ def _result_name(job: Job, suffix: str) -> str:
 
 
 @app.get("/api/jobs/{job_id}/output.docx")
-def download_docx(job_id: str) -> FileResponse:
-    return _download(job_id, "output.docx", DOCX)
+def download_docx(job: OwnJob) -> FileResponse:
+    return _download(job, "docx", DOCX)
 
 
 @app.get("/api/jobs/{job_id}/output.pdf")
-def download_pdf(job_id: str) -> FileResponse:
-    return _download(job_id, "output.pdf", "application/pdf")
+def download_pdf(job: OwnJob) -> FileResponse:
+    return _download(job, "pdf", "application/pdf")
 
 
 @app.get("/")

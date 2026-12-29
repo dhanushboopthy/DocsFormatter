@@ -11,6 +11,7 @@ import itertools
 import os
 import posixpath
 import re
+import resource
 import signal
 import subprocess
 from collections import Counter
@@ -201,18 +202,47 @@ def missing_old_text(input_docx: Path, output_docx: Path, applied_edits: list[st
 
 # ---- LibreOffice -------------------------------------------------------------------------------
 
+def _lo_setting(path: str, name: str, value: str) -> str:
+    return (f'<item oor:path="/org.openoffice.{path}"><prop oor:name="{name}" oor:op="fuse">'
+            f"<value>{value}</value></prop></item>")
+
+
+# An uploaded file may link to pictures or text elsewhere. LibreOffice must not fetch them: the address could be
+# inside our own network. Links are blocked, and should one get through, it goes to a proxy that is not there.
+LO_SETTINGS = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n<oor:items xmlns:oor="http://openoffice.org/2001/registry" '
+    'xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+    + _lo_setting("Office.Common/Security/Scripting", "BlockUntrustedRefererLinks", "true")
+    + _lo_setting("Office.Common/Security/Scripting", "DisableActiveContent", "true")
+    + _lo_setting("Office.Common/Security/Scripting", "MacroSecurityLevel", "3")
+    + _lo_setting("Inet/Settings", "ooInetProxyType", "2")
+    + "".join(_lo_setting("Inet/Settings", f"ooInet{kind}ProxyName", "127.0.0.1")
+              + _lo_setting("Inet/Settings", f"ooInet{kind}ProxyPort", "9") for kind in ("HTTP", "HTTPS"))
+    + _lo_setting("Inet/Settings", "ooInetNoProxy", "")
+    + "</oor:items>\n"
+)
+
+
 def convert_to_pdf(docx: Path, out_dir: Path, timeout_s: float) -> Path:
     """Convert with headless LibreOffice. Plain timeout; its process group is killed if it hangs."""
     out_dir.mkdir(parents=True, exist_ok=True)
     pdf = out_dir / (Path(docx).stem + ".pdf")
     pdf.unlink(missing_ok=True)  # one from an earlier version must not pass for this run's result
     profile = (out_dir / "lo_profile").resolve()
+    (profile / "user").mkdir(parents=True, exist_ok=True)
+    (profile / "user" / "registrymodifications.xcu").write_text(LO_SETTINGS)
     cmd = ["soffice", "--headless", "--norestore", f"-env:UserInstallation=file://{profile}",
            "--convert-to", "pdf", "--outdir", str(out_dir), str(docx)]
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     except FileNotFoundError as e:
         raise OutputError("LibreOffice (soffice) is not installed on this machine") from e
+    if settings.lo_memory_mb and hasattr(resource, "prlimit"):  # Linux; passed on to the processes it starts
+        limit = settings.lo_memory_mb * 1024 * 1024
+        try:
+            resource.prlimit(proc.pid, resource.RLIMIT_DATA, (limit, limit))
+        except (ProcessLookupError, PermissionError):
+            pass  # already finished, or not allowed here: the time limit still applies
     try:
         proc.wait(timeout=timeout_s)
     except subprocess.TimeoutExpired:

@@ -16,17 +16,22 @@ class Settings(BaseSettings):
 
     max_upload_mb: int = 25
     max_watermark_mb: int = 5
+    max_batch: int = 30  # packets uploaded together
     max_uncompressed_mb: int = 200
     max_xml_mb: int = 10  # all XML parts together; the client's sample packet has 0.2 MB
     max_zip_entries: int = 500
     lo_timeout_s: int = 60
+    lo_memory_mb: int = 2048  # per LibreOffice run; 0 = no limit
+    workers: int = 2  # packets worked on at once; each runs LibreOffice twice side by side
     check_pages: bool = True  # run LibreOffice for the "opens" check and page counts
 
     font_min_pt: float = 11.0
     margin_min_in: float = 0.5
     page_reduction_target: float = 0.30
 
-    app_users: str = ""  # "name:password,name:password" turns on sign-in; empty = open (local use)
+    sign_in: bool = True  # False = no accounts, for use on your own computer only
+    cookie_secure: bool = True  # False only to sign in over plain http in a browser that insists (Safari)
+    history_days: float = 90  # "My packets" keeps names and dates this long; the files go with the job
     # Uploads and results are deleted this long after last use. 0 = keep them: the default on your own
     # computer. The server image sets 24 (see Dockerfile).
     job_ttl_hours: float = 0

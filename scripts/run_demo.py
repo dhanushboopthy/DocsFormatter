@@ -18,9 +18,10 @@ ROOT = Path(__file__).resolve().parent.parent
 def main() -> None:
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
     # Closing the terminal or a plain kill would end Python before the folder is deleted; exit normally instead.
-    for name in ("SIGTERM", "SIGHUP"):
-        if hasattr(signal, name):  # no SIGHUP on Windows
-            signal.signal(getattr(signal, name), lambda *_: sys.exit(0))
+    # A closed terminal is passed on as a plain kill, which the running server answers by stopping in good order.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    if hasattr(signal, "SIGHUP"):  # not on Windows
+        signal.signal(signal.SIGHUP, lambda *_: signal.raise_signal(signal.SIGTERM))
     with tempfile.TemporaryDirectory(prefix="ela-demo-") as folder:
         rulebooks = Path(folder) / "rulebooks"
         rulebooks.mkdir()
@@ -28,6 +29,7 @@ def main() -> None:
         # Set before the app is imported: environment variables win over .env.
         os.environ["RULEBOOKS_DIR"] = str(rulebooks)
         os.environ["JOBS_DIR"] = str(Path(folder) / "data" / "jobs")
+        os.environ["SIGN_IN"] = "0"  # only this computer can reach the demo
         os.chdir(ROOT)
         sys.path.insert(0, str(ROOT))
 
