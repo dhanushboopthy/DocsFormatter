@@ -390,7 +390,7 @@ function syncFiles() {
 // Only a suggestion: the user can still change it in Packet details.
 async function suggestWeek(file) {
   try {
-    const { week } = await api(`/api/weeks/next?name=${encodeURIComponent(file.name)}`);
+    const { week } = await postJson("/api/weeks/next", { name: file.name });
     if (form.file.files[0] === file) form.week.value = week;  // still the chosen file
   } catch { /* no suggestion: the user fills the week in */ }
   syncSummary();

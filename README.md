@@ -16,6 +16,7 @@ approves it, and it is saved for all future packets with that layout.
 | [docs/RULEBOOK_SPEC.md](docs/RULEBOOK_SPEC.md) | Rulebook JSON format, operation list, hard floors, allowed-edit rules |
 | [docs/WORD_FEATURES.md](docs/WORD_FEATURES.md) | What is kept, changed or refused in a packet |
 | [docs/SERVER.md](docs/SERVER.md) | Putting the app on a server: HTTPS, backups, the alarm, new versions |
+| [docs/TESTER_GUIDE.md](docs/TESTER_GUIDE.md) | For the client's testers: how to use the app, what to look at, what to send back |
 | [docs/SAMPLE_ANALYSIS.md](docs/SAMPLE_ANALYSIS.md) | Evidence from the Old vs New sample pair |
 | [docs/OPEN_QUESTIONS.md](docs/OPEN_QUESTIONS.md) | What we still need from the client |
 | [docs/REVIEW_NOTES.md](docs/REVIEW_NOTES.md) | Engineering review findings and the decisions D1 to D6 |
@@ -130,6 +131,7 @@ app/
   db.py              SQLite file for accounts, sessions and history
   audit.py           The record of who approved, rejected or switched a layout, and when
   backup.py          The daily backup, and putting one back
+  logs.py            Keeps text of packets out of the log: errors without their message
   health.py          What /healthz checks, so that a monitoring service can raise the alarm
   config.py          Settings (env vars, limits, floors)
   jobs.py            Per-job working directory and state (job.json)

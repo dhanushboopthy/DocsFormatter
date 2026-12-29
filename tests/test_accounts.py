@@ -304,8 +304,8 @@ def test_suggestions_do_not_reveal_what_others_convert(old_sample, skin_path, mo
                   data={"level": "D", "subject": "Private Topic", "week": "7"})
     assert r.json()["state"] == "OUTPUT_VALIDATED"
     ask = {"name": "Secret plan.docx"}
-    assert dana.get("/api/weeks/next", params=ask).json() == {"week": 8}
-    assert lee.get("/api/weeks/next", params=ask).json() == {"week": 1}
+    assert dana.post("/api/weeks/next", json=ask).json() == {"week": 8}
+    assert lee.post("/api/weeks/next", json=ask).json() == {"week": 1}
     assert "Private Topic" in dana.get("/api/options").json()["subjects"]
     assert "Private Topic" not in lee.get("/api/options").json()["subjects"]
 

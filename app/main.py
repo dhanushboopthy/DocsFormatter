@@ -24,13 +24,14 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import account_routes, accounts, backup, batches, health, packets, pipeline, report_page, subjects, weeks, worker
+from app import account_routes, accounts, backup, batches, health, logs, packets, pipeline, report_page, subjects, weeks, worker
 from app.config import settings
 from app.jobs import Job, State, create_job, delete_job, purge_old, save_job
 from app.security import guard
 from app.watermark import MODES as WATERMARK_MODES
 from app.watermark import ImageInfo, check_complete, image_info
 
+logs.install()
 log = logging.getLogger(__name__)
 PURGE_EVERY_S = 3600
 
@@ -72,6 +73,10 @@ SERVABLE = pipeline.SERVABLE
 
 class ChatBody(BaseModel):
     message: str = Field(max_length=1000)
+
+
+class FileName(BaseModel):
+    name: str = Field(max_length=1000)
 
 
 @app.exception_handler(Exception)
@@ -177,10 +182,11 @@ def options(request: Request) -> dict:
             "max_batch": settings.max_batch}
 
 
-@app.get("/api/weeks/next")
-def suggested_week(name: str, request: Request) -> dict:
-    """The week to suggest for a file with this name: one after the person's last converted week, else 1."""
-    return {"week": weeks.next_week(name, request.state.user.id)}
+@app.post("/api/weeks/next")
+def suggested_week(body: FileName, request: Request) -> dict:
+    """The week to suggest for a file with this name: one after the person's last converted week, else 1.
+    It changes nothing. The name is not in the address, as every address is logged."""
+    return {"week": weeks.next_week(body.name, request.state.user.id)}
 
 
 @app.post("/api/jobs")

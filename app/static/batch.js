@@ -42,7 +42,7 @@ export function chooseFiles(files) {
 
 async function suggestWeek(row) {
   try {
-    const { week } = await api(`/api/weeks/next?name=${encodeURIComponent(row.file.name)}`);
+    const { week } = await postJson("/api/weeks/next", { name: row.file.name });
     if (!row.week) { row.week = String(week); row.input.value = week; }  // not if typed meanwhile
   } catch { /* no suggestion: the user fills the week in */ }
 }
