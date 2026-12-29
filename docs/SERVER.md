@@ -62,6 +62,10 @@ Open `/healthz`. It names what is wrong:
 | `backup` | No daily backup for two days: see the log of `app` |
 | `offsite_backup` | Backups were not stored for two days: see the log of `offsite` |
 
+The logs have no text, file names or emails in them, so they can be sent to whoever helps. Errors say what kind they
+are and where they happened; their message is left out, as it can quote a packet. Packets are named by their id, which
+is also in the address of the page. The logs do have the internet addresses of visitors.
+
 ## A new version
 ```bash
 cd DocsFormatter && git pull && cd deploy

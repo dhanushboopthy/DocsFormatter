@@ -118,7 +118,7 @@ def test_subject_suggestions_start_with_ela_and_add_converted_subjects(client, o
 # ---- week suggestion by file name --------------------------------------------------------------
 
 def next_week(client, name):
-    r = client.get("/api/weeks/next", params={"name": name})
+    r = client.post("/api/weeks/next", json={"name": name})
     assert r.status_code == 200, r.text
     return r.json()["week"]
 
