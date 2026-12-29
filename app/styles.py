@@ -35,7 +35,7 @@ TABLE_ORDER = (
 )
 _SIDES = ("top", "left", "bottom", "right", "between", "bar")
 _NONE = (None, "none", "nil")
-_SHOWS = ("w:drawing", "w:pict", "w:object", "w:sym", "m:oMath")
+_SHOWS = ("w:drawing", "w:pict", "w:object", "w:sym", "m:oMath", "w:footnoteReference", "w:endnoteReference")
 
 
 def put(parent: etree._Element, el: etree._Element, order: tuple[str, ...]) -> None:

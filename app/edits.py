@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-_LABEL = re.compile(r"\s*(Directions?|Instructions?)\s*:\s+", re.I)  # not "Remember: ", which says something
+_LABEL = re.compile(r"\s*(Directions?|Instructions?)\s*:\s+(?=\S)", re.I)  # not "Remember: ", which says something, nor a label alone on its line
 _LEADING_NUMBER = re.compile(r"\s*(\d+)\.(?=\s)")          # "12. "
 _BLANK = re.compile(r"_{3,}")                              # a write-in line
 

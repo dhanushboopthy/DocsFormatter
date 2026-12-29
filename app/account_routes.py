@@ -10,9 +10,10 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from app import accounts, packets, rulebook_store
+from app import accounts, audit, packets, rulebook_store
 from app.config import settings
-from app.preview import ROLE_LABELS
+from app.db import connect
+from app.preview import ROLE_LABELS, describe
 from app.security import cookie_name
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -160,16 +161,51 @@ def _contents(roles: list[str]) -> str:
 
 @admin.get("/layouts")
 def layouts() -> list[dict]:
-    return [{"id": x["id"], "version": x["version"], "saved_at": x["saved_at"], "on": x["on"],
+    approved = audit.approvals()
+    return [{"id": x["id"], "version": x["version"], "versions": x["versions"], "saved_at": x["saved_at"], "on": x["on"],
+             "approved": approved.get((x["id"], x["version"])),  # None: from before there was a record
              "contents": _contents(x["roles"])} for x in rulebook_store.layouts(settings.rulebooks_dir)]
 
 
-@admin.post("/layouts/{layout_id}")
-def change_layout(layout_id: str, body: LayoutChange) -> dict:
-    try:
-        rulebook_store.switch(layout_id, body.on, settings.rulebooks_dir)
-    except LookupError:
+@admin.get("/layouts/history")
+def layout_history() -> list[dict]:
+    return audit.recent()
+
+
+@admin.get("/layouts/{layout_id}/versions")
+def layout_versions(layout_id: str) -> list[dict]:
+    """The approved versions, newest first, each with what it does."""
+    found, approved = rulebook_store.versions(layout_id, settings.rulebooks_dir), audit.approvals()
+    if not found:
         raise HTTPException(status_code=404, detail="That layout no longer exists.")
+    return [{"version": v["version"], "in_use": v["in_use"], "saved_at": v["saved_at"],
+             "approved": approved.get((layout_id, v["version"])), "settings": describe(v["rulebook"])} for v in found]
+
+
+@admin.post("/layouts/{layout_id}/versions/{version}")
+def use_version(layout_id: str, version: int, request: Request) -> dict:
+    """Go back to an earlier version, or forward again. It is used from the next packet on."""
+    now = next((x for x in rulebook_store.layouts(settings.rulebooks_dir) if x["id"] == layout_id), None)
+    if now and now["version"] == version and now["on"]:
+        return {}
+    try:
+        with connect() as db:
+            audit.record(db, audit.USED, layout_id, version, request.state.user.id)
+            rulebook_store.use(layout_id, version, settings.rulebooks_dir)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="That version no longer exists.")
+    return {}
+
+
+@admin.post("/layouts/{layout_id}")
+def change_layout(layout_id: str, body: LayoutChange, request: Request) -> dict:
+    found = next((x for x in rulebook_store.layouts(settings.rulebooks_dir) if x["id"] == layout_id), None)
+    if found is None:
+        raise HTTPException(status_code=404, detail="That layout no longer exists.")
+    if found["on"] != body.on:
+        with connect() as db:
+            audit.record(db, audit.ON if body.on else audit.OFF, layout_id, found["version"], request.state.user.id)
+            rulebook_store.switch(layout_id, body.on, settings.rulebooks_dir)
     return {}
 
 

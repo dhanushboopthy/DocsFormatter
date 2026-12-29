@@ -1,5 +1,6 @@
 """Browser tests for signing in, "My packets" and the admin page. Run with: pytest -m browser"""
 
+import copy
 import shutil
 
 import pytest
@@ -8,7 +9,7 @@ pytest.importorskip("playwright")
 from playwright.sync_api import expect  # noqa: E402
 from test_ui import SECOND, pytestmark, upload  # noqa: E402, F401
 
-from app import accounts  # noqa: E402
+from app import accounts, rulebook_store  # noqa: E402
 from app.config import settings  # noqa: E402
 
 PASSWORD = "correct horse battery"
@@ -131,6 +132,54 @@ def test_an_admin_manages_people_and_layouts(page):
 
     layout = page.locator("#layouts tr")
     expect(layout).to_contain_text("In use")
+    expect(layout).to_contain_text("Not recorded")
+    expect(page.locator("#no-history")).to_be_visible()
     layout.get_by_role("button").click()
     expect(layout).to_contain_text("Off")
+    decision = page.locator("#history tr")
+    expect(decision).to_have_count(1)
+    expect(decision).to_contain_text("Boss")
+    expect(decision).to_contain_text("Switched off")
+    expect(decision).to_contain_text("ela_prefix_spelling (version 1)")
     expect(page.locator("#status")).to_contain_text("switched off")
+    expect(layout.get_by_role("button", name="Versions")).to_have_count(0)  # there is only one
+
+
+def test_an_admin_goes_back_to_an_earlier_version(page, committed_rulebook):
+    newer = copy.deepcopy(committed_rulebook)
+    newer.update(version=2, status="draft")
+    newer["layout"]["body_font"]["size_pt"] = 14
+    rulebook_store.save(newer, settings.rulebooks_dir)
+    rulebook_store.promote(newer["rulebook_id"], 2, settings.rulebooks_dir)
+    add("boss@example.com", "Boss", is_admin=True)
+    page.reload()
+    sign_in(page, "boss@example.com")
+    page.click("#manage")
+
+    layout, versions = page.locator("#layouts tr"), page.locator("#versions tr")
+    expect(layout).to_contain_text("(version 2)")
+    expect(page.locator("#versions-of")).to_be_hidden()
+    layout.get_by_role("button", name="Versions").click()
+    expect(page.locator("#versions-title")).to_be_focused()
+    expect(versions).to_have_count(2)
+    expect(versions.nth(0)).to_contain_text("Version 2 (in use)")
+    expect(versions.nth(0).get_by_role("button")).to_have_count(0)
+    expect(versions.nth(1)).to_contain_text("Text 12 pt · Margins 1 in (in use now: Text 14 pt · Margins 1 in)")
+
+    versions.nth(1).get_by_role("button", name="Use version 1").click()
+    expect(versions.nth(1)).to_contain_text("Version 1 (in use)")
+    expect(layout).to_contain_text("(version 1)")
+    expect(page.locator("#status")).to_contain_text("now uses version 1")
+    expect(page.locator("#history tr").first).to_contain_text("Put in use")
+
+    layout.get_by_role("button", name="Switch off").click()  # then no version is in use
+    expect(page.locator("#versions")).not_to_contain_text("(in use)")
+    versions.nth(1).get_by_role("button", name="Use version 1").click()
+    expect(layout).to_contain_text("In use")
+
+    for width in (1200, 375):
+        page.set_viewport_size({"width": width, "height": 800})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        for b in page.locator("#layouts button, #versions button").all():
+            box = b.bounding_box()
+            assert box["x"] >= 0 and box["x"] + box["width"] <= width

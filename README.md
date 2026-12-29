@@ -128,6 +128,7 @@ app/
   account_routes.py  Sign-in, own password, "My packets" and the admin page
   packets.py         Lists of packets: history and batches
   db.py              SQLite file for accounts, sessions and history
+  audit.py           The record of who approved, rejected or switched a layout, and when
   backup.py          The daily backup, and putting one back
   health.py          What /healthz checks, so that a monitoring service can raise the alarm
   config.py          Settings (env vars, limits, floors)
@@ -140,11 +141,15 @@ app/
   numbering.py       Automatic numbers and bullets: reads them, and carries them into the result
   styles.py          What text gets from the styles of the packet, which the result does not have
   pictures.py        Pictures: carries them into the result, and makes them fit the page
+  links.py           Links to web and email addresses: carries them into the result
+  notes.py           Footnotes and endnotes: carries them into the note parts of the template
+  relationships.py   The list beside a part that says where its links, pictures and notes are
   fingerprint.py     Structure fingerprint: ordered block roles, no text
   rulebook_schema.py Closed JSON schema and hard floors
   rulebook_store.py  JSON file store, versions, draft/approved status
   ai_client.py       OpenRouter client, metadata-only payloads
   preview.py         Placeholder (structure-only) preview
+  report_page.py     The validation report to download
   transform.py       Apply rulebook onto the New skin, write the output docx
   validate_out.py    Output validation (valid docx, content rules, LibreOffice, pages)
   static/            Plain HTML/JS UI

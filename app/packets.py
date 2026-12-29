@@ -20,6 +20,7 @@ _STATUS = {
     State.OUTPUT_VALIDATED: "Ready",
     State.DELIVERED: "Ready",
     State.FAILED: "Failed",
+    State.REJECTED: "Rejected",
 }
 _WORKING = {worker.WAITING: "Waiting", worker.WORKING: "Converting"}
 
@@ -65,9 +66,10 @@ def _entry(row: sqlite3.Row, families: dict[str, list[Job]]) -> dict:
         waiting = "the packet that waits for it" if holds == 1 else f"the {holds} packets that wait for it"
         return {**entry, "status": "Ready", "holds": holds, "problem": f"Save its layout to convert {waiting}."}
     status = _STATUS.get(job.state, "Not finished")
+    left_alone = "The packet it waited for is no longer being reviewed." if waits else None
     return {
-        **entry, "status": status, "can_retry": status == "Not finished",
-        "problem": job.notice or (" ".join(job.messages) if status in ("Failed", "Not finished") else None) or None,
+        **entry, "status": status, "can_retry": status in ("Not finished", "Rejected"),
+        "problem": job.notice or (" ".join(job.messages) if status in ("Failed", "Not finished") else None) or left_alone,
     }
 
 

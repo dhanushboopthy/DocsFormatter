@@ -52,11 +52,31 @@
         the next packet with that layout is reviewed as new.</p>
       <div class="scroll">
         <table>
-          <thead><tr><th>Layout</th><th>Contains</th><th>Saved</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead>
+          <thead><tr><th>Layout</th><th>Contains</th><th>Approved by</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead>
           <tbody id="layouts"></tbody>
         </table>
       </div>
       <p id="no-layouts" class="hint" hidden>No saved layouts yet. One appears here when someone saves a new layout.</p>
+      <div id="versions-of" hidden>
+        <h3 id="versions-title" tabindex="-1"></h3>
+        <p class="lead">Going back changes how the next packets are converted. Finished packets stay as they are, and no
+          version is deleted.</p>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>Version</th><th>Approved by</th><th>What is different</th><th><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody id="versions"></tbody>
+          </table>
+        </div>
+      </div>
+      <h3>Decisions about layouts</h3>
+      <p id="no-history" class="hint" hidden>Nothing yet. Who approves, rejects or switches a layout, or goes back to an
+        earlier version, is listed here.</p>
+      <div id="history-table" class="scroll" hidden>
+        <table>
+          <thead><tr><th>When</th><th>Who</th><th>Decision</th><th>Layout</th></tr></thead>
+          <tbody id="history"></tbody>
+        </table>
+      </div>
     </section>
   </main>
   <script src="/static/admin.js" type="module"></script>

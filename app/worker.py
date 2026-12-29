@@ -106,6 +106,20 @@ def submit(job_id: str, check: Callable[[Job], object], action: Callable[[Job], 
     return load(job_id)
 
 
+def at_once(job_id: str, action: Callable[[Job], object]) -> Job:
+    """For an answer that takes no time, such as saving or rejecting a layout: not in line, but alone. While it
+    runs, any other action on this packet is refused, so two clicks cannot both count."""
+    with _lock:
+        if job_id in _line:
+            raise pipeline.StateError("This packet is being updated. Please wait for the new result.")
+        _line[job_id] = WORKING
+    try:
+        action(load_job(settings.jobs_dir, job_id))  # read again: a click just before may have changed it
+    finally:
+        _leave(job_id)
+    return load(job_id)
+
+
 def _next() -> None:
     """Work on the packet of whoever has waited longest for a turn, so one person's batch does not hold up
     everybody else."""

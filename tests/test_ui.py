@@ -238,7 +238,7 @@ def test_a_packet_with_something_that_cannot_be_kept_says_what(page, make_docx):
     body = ('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Word</w:t>'
             '</w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p></w:body></w:document>')
     upload(page, make_docx("note.docx", parts={"word/document.xml": body}))
-    expect(page.locator("#upload-status")).to_contain_text("1 footnote or endnote, which the app cannot keep yet")
+    expect(page.locator("#upload-status")).to_contain_text("1 footnote or endnote that is not in the file, which the app cannot keep yet")
     expect(page.locator("#packet-list li")).to_have_count(0)
 
 
@@ -309,6 +309,34 @@ def test_approving_the_output_saves_the_layout(page):
     page.click("#approve-output")
     expect(page.locator("#saved-note")).to_contain_text("layout is saved")
     expect(page.locator("#approve-output")).to_be_hidden()
+
+
+def test_rejecting_the_plan_keeps_the_packet_to_plan_again(page):
+    reach_preview(page)
+    page.click("#reject-preview")
+    expect(page.locator("#upload-status")).to_contain_text("You rejected this layout")
+    expect(page.locator("#upload-status")).not_to_have_class(re.compile("error"))
+    expect(page.locator("#step-preview")).to_be_hidden()
+    expect(page.locator("#step-chat")).to_be_hidden()
+    page.reload()  # a refresh comes back to it
+    page.get_by_role("button", name="Plan it again").click()
+    expect(page.locator("#step-preview")).to_be_visible()
+    expect(page.locator("#upload-status")).to_be_empty()
+
+
+def test_rejecting_the_result_asks_first(page):
+    reach_preview(page)
+    page.click("#approve-preview")
+    page.once("dialog", lambda d: d.dismiss())
+    page.click("#reject-output")
+    expect(page.locator("#step-output")).to_be_visible()
+    page.once("dialog", lambda d: d.accept())
+    page.click("#reject-output")
+    expect(page.locator("#upload-status")).to_contain_text("You rejected this layout")
+    expect(page.locator("#step-output")).to_be_hidden()
+    page.click("#start-over")
+    expect(page.locator("#packet-list li")).to_contain_text("Rejected")
+    expect(page.locator("#retry")).to_be_hidden()
 
 
 def test_the_same_layout_next_time_skips_the_preview(page, server):
@@ -476,6 +504,39 @@ def test_page_counts_and_the_pdf_are_shown_with_the_result(page, old_sample, mon
     expect(page.locator("#pages-note")).to_contain_text("50% fewer pages")
     expect(page.locator("#pdf-frame iframe")).to_have_attribute("src", re.compile(r"output\.pdf$"))
     expect(page.locator("#view-pdf")).to_be_visible()
+
+
+def test_the_report_can_be_downloaded_with_the_result(page, old_sample):
+    upload(page, old_sample)
+    expect(page.locator("#step-output")).to_be_visible()
+    with page.expect_download() as found:
+        page.click("#download-report")
+    assert found.value.suggested_filename.endswith("- Validation report.html")
+    expect(page.locator("#failed-report")).to_be_hidden()
+    for width in (1200, 375):
+        page.set_viewport_size({"width": width, "height": 800})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+    report = page.context.new_page()  # as it looks when opened from the downloads folder
+    report.set_content(Path(found.value.path()).read_text())
+    expect(report.locator(".result")).to_have_text("All checks passed.")
+    for width in (1200, 375):
+        report.set_viewport_size({"width": width, "height": 800})
+        assert report.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_a_failed_packet_offers_its_report_until_the_next_one(page, old_sample, monkeypatch):
+    from app import pipeline
+    from app.validate_out import OutputReport
+
+    monkeypatch.setattr(pipeline, "validate_output", lambda *a, **k: OutputReport(ok=False, errors=["Two tables are missing"]))
+    upload(page, old_sample)
+    expect(page.locator("#upload-status")).to_contain_text("Two tables are missing")
+    with page.expect_download() as found:
+        page.locator("#failed-report a").click()
+    assert "Two tables are missing" in Path(found.value.path()).read_text()
+    page.set_input_files("input[name=file]", str(SECOND))
+    expect(page.locator("#failed-report")).to_be_hidden()
 
 
 # ---- progress and failure ----------------------------------------------------------------------------

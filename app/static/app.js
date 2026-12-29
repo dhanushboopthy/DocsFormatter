@@ -6,7 +6,7 @@ import { $, api, postJson, request, show, showPerson } from "./api.js";
 import { chooseFiles, chosenFiles, closeBatch, missingWeek, openBatch, sendBatch, setTools } from "./batch.js";
 
 const OUTPUT_STATES = ["OUTPUT_VALIDATED", "DELIVERED"];
-const RETRY_STATES = ["VALIDATED", "FINGERPRINTED"];  // uploaded, but neither planned nor converted
+const RETRY_STATES = ["VALIDATED", "FINGERPRINTED", "REJECTED"];  // uploaded, but neither planned nor converted
 const GONE = "That packet is no longer on the server. Please upload it again.";
 const form = $("upload-form");
 
@@ -22,6 +22,11 @@ function setStatus(text, isError = false) {
   $("upload-status").textContent = text;
   $("upload-status").classList.toggle("error", isError);
   if (isError) $("upload-status").scrollIntoView({ block: "nearest" });
+}
+
+// What is offered under the message about the last packet.
+function hideOffers() {
+  ["retry", "failed-report"].forEach((id) => show(id, false));
 }
 
 function busy(on) {
@@ -91,6 +96,8 @@ function renderOutput() {
   (report.warnings || []).forEach((w) => items.push([w, "warn"]));
   $("validation").replaceChildren(...items.map(([text, kind]) => listItem(text, kind)));
 
+  show("download-report", Boolean(job.report_link));
+  $("download-report").href = job.report_link || "#";
   $("download-docx").href = job.downloads.docx || "#";
   const pdf = job.downloads.pdf;
   show("pdf-part", Boolean(pdf));
@@ -125,9 +132,11 @@ async function render(next) {
   show("step-preview", pending);
   show("step-output", output);
   show("step-chat", draft && (pending || output));
+  const rejected = job.state === "REJECTED";
   show("retry", canRetry);
+  $("retry").textContent = rejected ? "Plan it again" : "Try again";
   show("save-layout", output && draft);
-  show("start-over", pending || output);
+  show("start-over", pending || output || rejected);
   show("saved-note", justSaved);
   if (justSaved) {
     $("saved-note").textContent = (job.messages[job.messages.length - 1] || "This layout is saved.")
@@ -139,7 +148,10 @@ async function render(next) {
 
   const failed = job.state === "FAILED" || canRetry;
   const problem = job.notice || (failed ? job.messages.join(" ") : "");
-  setStatus(problem, Boolean(problem));
+  setStatus(problem, Boolean(problem) && (!rejected || Boolean(job.notice)));  // a rejected layout is no error
+
+  show("failed-report", job.state === "FAILED" && Boolean(job.report_link));
+  $("failed-report").firstElementChild.href = job.report_link || "#";
 
   renderChat();
   if (pending) await renderPreview();
@@ -213,7 +225,7 @@ form.addEventListener("submit", async (e) => {
   const body = new FormData(form);
   if (!customMark) body.delete("watermark_image");  // a picture is only sent when it is used
   justSaved = false;
-  show("retry", false);
+  hideOffers();
   if (many) {
     const row = missingWeek();
     if (row) {
@@ -237,7 +249,8 @@ $("start-over").addEventListener("click", () => {
   job = null;
   justSaved = false;
   closeBatch();
-  ["step-preview", "step-output", "step-chat", "retry", "start-over", "batch-back"].forEach((id) => show(id, false));
+  ["step-preview", "step-output", "step-chat", "start-over", "batch-back"].forEach((id) => show(id, false));
+  hideOffers();
   show("step-upload", true);
   setStatus("");
   renderSteps("nav-upload");
@@ -258,6 +271,15 @@ $("retry").addEventListener("click", () => {
 $("approve-preview").addEventListener("click", () => {
   setStatus("Converting your packet. This can take up to a minute.");
   return run(() => post("preview/approve"));
+});
+
+$("reject-preview").addEventListener("click", () => run(() => post("reject")));
+
+$("reject-output").addEventListener("click", () => {
+  // A result can be the work of several rounds of feedback, and it is gone after this.
+  if (confirm("Reject this layout? The converted file is deleted. Your packet stays, so it can be planned again.")) {
+    run(() => post("reject"));
+  }
 });
 
 $("chat-form").addEventListener("submit", async (e) => {
@@ -336,7 +358,7 @@ function syncFile(changed = false) {
   $("drop").classList.toggle("chosen", isDocx);
   $("file-name").replaceChildren(...(isDocx ? [file.name] : emptyDrop.name));
   $("drop-hint").textContent = isDocx ? `${fileSize(file.size)}. Select to choose a different file.` : emptyDrop.hint;
-  show("retry", false);
+  hideOffers();
   show("upload-actions", isDocx);
   if (!isDocx) setDetailsOpen(false);
   if (isDocx) suggestWeek(file);
@@ -358,7 +380,7 @@ function syncFiles() {
   $("file-name").replaceChildren(...(usable ? [`${docx.length} packets chosen`] : emptyDrop.name));
   $("drop-hint").textContent = usable ? "Select to choose different files." : emptyDrop.hint;
   $("convert").textContent = `Convert ${docx.length} packets`;
-  show("retry", false);
+  hideOffers();
   show("upload-actions", usable);
   if (!usable) setDetailsOpen(false);
   syncSummary();
@@ -422,7 +444,8 @@ setTools({
     busy(false);  // an action of the packet just left may have switched the buttons off
     job = null;
     justSaved = false;
-    ["step-upload", "step-preview", "step-output", "step-chat", "retry", "batch-back"].forEach((id) => show(id, false));
+    ["step-upload", "step-preview", "step-output", "step-chat", "batch-back"].forEach((id) => show(id, false));
+    hideOffers();
     show("start-over", true);
     renderSteps("nav-result");
     setStatus("");

@@ -110,7 +110,8 @@ Non-goals (POC)
 ```
 
 Job states: `UPLOADED → VALIDATED → FINGERPRINTED → (RULEBOOK_DRAFTING → PREVIEW_PENDING →
-PREVIEW_APPROVED)? → TRANSFORMED → OUTPUT_VALIDATED → DELIVERED`, plus `FAILED` with a reason.
+PREVIEW_APPROVED)? → TRANSFORMED → OUTPUT_VALIDATED → DELIVERED`, plus `FAILED` with a reason, and `REJECTED` when the
+person does not want a new layout.
 
 ## 5. Architecture
 
@@ -232,11 +233,17 @@ plain-language messages.
 4. **Content rule (D2), `missing_old_text`:** each Old paragraph or table cell must appear in the output
    verbatim, or as a form a *declared* edit can produce (`edits.apply_edits`, all subsets of the applied
    edits). Each output line accounts for one Old line, so deleting one of two identical lines is caught.
-   Failures list the missing text. Reading order is not checked; added text is not flagged.
+   Failures list the missing text. `check_order` then refuses text that is added or in another order.
+   Automatic numbers, pictures, link addresses and notes are each compared with the Old too (`check_lists`,
+   `check_pictures`, `check_links`, `check_notes`).
 5. LibreOffice converts both files to PDF (plain timeout `LO_TIMEOUT_S`; the process group is killed on a
    hang); page counts are read from the PDFs. `CHECK_PAGES=0` skips this step.
 6. Page saving: `1 - new/old` is reported. Below `PAGE_REDUCTION_TARGET` (30%) is a **warning**, labelled
    **approximate** (LibreOffice paginates differently from Word).
+
+The person can download the report (`report_page.py`): each check with its result, page counts, what to look at,
+missing text, and every line that a declared edit changed, before and after. It holds text of the packet, so it is
+only for its owner and is deleted with the packet.
 
 A failing report means the output file is deleted and never offered. Measured on the samples: Example 1
 14 to 7 pages (about 50%), Example 2 5 to 3 pages (about 40%).
@@ -256,6 +263,11 @@ A failing report means the output file is deleted and never offered. Measured on
   An abandoned job never leaves an approved rulebook.
 - Files are `<id>.v<N>.json` and are never edited. Promotion writes a sidecar `<id>.v<N>.status.json`
   whose status overrides the one inside the file.
+- The newest approved version is used. An admin can go back to an earlier one on the Manage page: `<id>.use` then holds
+  its number, and no version file changes. Approving a new version, or choosing the newest, removes `<id>.use`.
+  `<id>.off` means the layout is switched off; choosing a version switches it on again.
+- Who approved, rejected or switched a layout, or went back to an earlier version, and when, is recorded in `var/app.db` (`app/audit.py`), without names of
+  files or text. The record is kept for good and is part of the backup.
 - A second job for the same layout gets the next free version number.
 - The rulebook id of an AI draft is `layout_` plus the first 8 characters of the fingerprint hash.
 - The hand-written first rulebook is committed as `approved`.
@@ -273,14 +285,18 @@ See [RULEBOOK_SPEC.md](RULEBOOK_SPEC.md).
 | `POST /api/jobs/{id}/preview/approve` | Approve the preview; run the transform |
 | `POST /api/jobs/{id}/chat` | Body `{message}`. Revises the rulebook; returns a new preview |
 | `POST /api/jobs/{id}/output/approve` | Promote DRAFT to APPROVED |
+| `POST /api/jobs/{id}/reject` | No to a new layout, at the preview or at the result. The result is deleted, the upload stays; `retry` plans it again |
 | `GET /api/jobs/{id}/output.docx` | Download |
 | `GET /api/jobs/{id}/output.pdf` | LibreOffice render for viewing |
+| `GET /api/jobs/{id}/report.html` | The validation report to download, also for a packet that failed |
 | `POST /api/sign-in`, `POST /api/sign-out`, `GET /api/me`, `POST /api/password` | Session cookie and own password |
 | `GET /api/packets` | The person's own packet history |
 | `GET /api/batches/{batch}` | The packets the person uploaded together, with status. The page makes up the random id and sends it as `batch` with each `POST /api/jobs` |
 | `GET /api/batches/{batch}/packets.zip` | The Word files of that batch that are ready |
 | `GET`, `POST /api/admin/people`; `POST /api/admin/people/{id}` and `/{id}/reset` | Admin: list, add, disable or enable, new temporary password |
-| `GET /api/admin/layouts`; `POST /api/admin/layouts/{id}` | Admin: list saved layouts, switch one on or off |
+| `GET /api/admin/layouts`; `POST /api/admin/layouts/{id}` | Admin: list saved layouts with who approved them, switch one on or off |
+| `GET /api/admin/layouts/{id}/versions`; `POST /api/admin/layouts/{id}/versions/{version}` | Admin: the approved versions of a layout with what each does; use this version from the next packet on |
+| `GET /api/admin/layouts/history` | Admin: the latest decisions about layouts: who, when, what, which version |
 | `GET /healthz` | Health check, open to everyone |
 
 Everything except signing in, the health check and the static files needs a signed-in person (401). Someone

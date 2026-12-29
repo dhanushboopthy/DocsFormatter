@@ -17,13 +17,14 @@ import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import account_routes, accounts, backup, batches, health, packets, pipeline, subjects, weeks, worker
+from app import account_routes, accounts, backup, batches, health, packets, pipeline, report_page, subjects, weeks, worker
 from app.config import settings
 from app.jobs import Job, State, create_job, delete_job, purge_old, save_job
 from app.security import guard
@@ -110,7 +111,8 @@ def _job_response(job: Job) -> dict:
         "working": job.working,  # "waiting", "working" or null
         "notice": job.notice,
         "messages": job.messages,
-        "report": job.report or None,
+        # Every check and changed line is in the report to download, not in each answer.
+        "report": {k: v for k, v in job.report.items() if k not in ("checks", "changes", "made_at")} or None,
         "rulebook": (
             {"id": job.rulebook_id, "version": job.rulebook_version, "status": job.rulebook_status}
             if job.rulebook_id else None
@@ -125,7 +127,12 @@ def _job_response(job: Job) -> dict:
             kind: f"{base}/output.{kind}" if servable and job.result_file(kind).exists() else None
             for kind in ("docx", "pdf")
         },
+        "report_link": f"{base}/report.html" if _has_report(job) else None,  # also for a packet that failed
     }
+
+
+def _has_report(job: Job) -> bool:
+    return bool(job.report) and job.state in (*SERVABLE, State.FAILED) and not job.working
 
 
 def _form_errors(level: str, subject_error: str | None, week: str) -> list[str]:
@@ -273,13 +280,17 @@ def chat(job: OwnJob, body: ChatBody) -> dict:
 
 @app.post("/api/jobs/{job_id}/output/approve")
 def approve_output(job: OwnJob) -> dict:
-    if job.working or worker.status(job.id):
-        raise HTTPException(status_code=409, detail="This packet is being updated. Please wait for the new result.")
-    job = _state_guard(pipeline.approve_output, job)
+    job = _state_guard(worker.at_once, job.id, pipeline.approve_output)
     for other in batches.siblings(job):
         if other.state is State.LAYOUT_WAITING and other.layout == job.layout:
             _go_on(other.id)
     return _job_response(job)
+
+
+@app.post("/api/jobs/{job_id}/reject")
+def reject(job: OwnJob) -> dict:
+    """No to a new layout, as a plan or as a result. Packets that waited for it offer "Try again"."""
+    return _job_response(_state_guard(worker.at_once, job.id, pipeline.reject))
 
 
 def _go_on(job_id: str) -> None:
@@ -362,6 +373,16 @@ def download_docx(job: OwnJob) -> FileResponse:
 @app.get("/api/jobs/{job_id}/output.pdf")
 def download_pdf(job: OwnJob) -> FileResponse:
     return _download(job, "pdf", "application/pdf")
+
+
+@app.get("/api/jobs/{job_id}/report.html")
+def download_report(job: OwnJob) -> HTMLResponse:
+    """What was checked, and which lines of text were changed. It has text of the packet in it."""
+    if not _has_report(job):
+        raise HTTPException(status_code=409, detail="There is no report for this packet yet.")
+    name = quote(_result_name(job, " - Validation report.html"))
+    return HTMLResponse(report_page.render(job), headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{name}", "Cache-Control": "no-store"})
 
 
 @app.get("/")

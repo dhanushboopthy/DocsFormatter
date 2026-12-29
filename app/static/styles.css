@@ -63,7 +63,7 @@ main:has(#step-upload:not([hidden])) { max-width: 800px; }
 .message.ok { border-color: var(--ok-line); background: var(--ok-bg); color: var(--ok); }
 .message.error { border-color: var(--err-line); background: var(--err-bg); color: var(--err); }
 #upload-status { margin-bottom: 16px; }
-#retry { margin-bottom: 16px; }
+#retry, #failed-report { margin-bottom: 16px; }
 
 /* ---- cards ------------------------------------------------------------------------------- */
 .card { background: var(--bg1); border-radius: 8px; box-shadow: var(--shadow4); padding: 24px; }

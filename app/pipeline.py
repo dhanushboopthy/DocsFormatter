@@ -4,6 +4,7 @@ Known layout:   validate -> fingerprint -> approved rulebook -> transform -> val
 Unknown layout: validate -> fingerprint -> AI draft (kept in the job only) -> preview (+ chat) ->
                 approve preview (draft saved, real conversion) -> review real output (+ chat) ->
                 approve output (rulebook promoted to approved, reused from then on).
+                At both reviews the person can reject instead; the packet can then be planned again.
 An abandoned job never leaves an approved rulebook: only approve_output promotes. (Decision D4)
 """
 
@@ -12,12 +13,14 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import time
 import uuid
 from pathlib import Path
 
-from app import batches, features, subjects, weeks
+from app import audit, batches, features, subjects, weeks
 from app.ai_client import AiError, build_metadata, draft_rulebook, revise_rulebook
 from app.config import settings
+from app.db import connect
 from app.fingerprint import build_fingerprint, extract_blocks
 from app.jobs import Job, State, save_job
 from app.preview import render_preview_html
@@ -54,6 +57,9 @@ def _report_dict(report: OutputReport) -> dict:
         "old_pages": report.old_pages,
         "new_pages": report.new_pages,
         "page_reduction": report.page_reduction,
+        "checks": report.checks,
+        "changes": report.changes,
+        "made_at": time.time(),
     }
 
 
@@ -95,7 +101,7 @@ def _convert(job: Job, rulebook: dict) -> None:
                                        "carried out yet, so the result may look different from what was planned.")
     except Exception:  # a crash becomes a failed job with a message, not a server error
         log.exception("conversion failed for job %s", job.id)
-        job.result = None
+        job.result, job.report = None, {}  # not the report of an earlier version either
         job.messages.append("Something went wrong while converting this packet, so there is no result to download. "
                             "Your original file is not changed.")
         _set(job, State.FAILED)
@@ -155,7 +161,7 @@ def accept(job: Job, input_path: Path) -> None:
 
 
 def check_process(job: Job) -> None:
-    if job.state not in (State.VALIDATED, State.FINGERPRINTED, State.LAYOUT_WAITING) or job.rulebook_id:
+    if job.state not in (State.VALIDATED, State.FINGERPRINTED, State.LAYOUT_WAITING, State.REJECTED) or job.rulebook_id:
         raise StateError("There is nothing to retry for this job.")
 
 
@@ -253,8 +259,28 @@ def approve_output(job: Job) -> Job:
     if job.state not in SERVABLE or job.rulebook_status != "draft":
         raise StateError("There is no new layout waiting for approval on this job.")
     with _plan_lock:  # a packet of the same batch either waits already, or finds the saved layout
-        promote(job.rulebook_id, job.rulebook_version, settings.rulebooks_dir)
+        with connect() as db:
+            audit.record(db, audit.APPROVED, job.rulebook_id, job.rulebook_version, job.owner)
+            promote(job.rulebook_id, job.rulebook_version, settings.rulebooks_dir)
         job.rulebook_status = "approved"
         job.messages.append("This layout is saved. The next packet with this layout will convert automatically.")
         save_job(job)
+    return job
+
+
+def reject(job: Job) -> Job:
+    """The user does not want this new layout, as a plan or as a result. Nothing of it is used: the result is
+    deleted, and the upload stays so that it can be planned again."""
+    waits = job.state is State.PREVIEW_PENDING or (job.state in SERVABLE and job.rulebook_status == "draft")
+    if not waits:
+        raise StateError("There is no new layout waiting for an answer on this packet.")
+    with _plan_lock:
+        with connect() as db:
+            audit.record(db, audit.REJECTED, job.rulebook_id, job.rulebook_version, job.owner)
+        job.rulebook_id = job.rulebook_version = job.rulebook_status = job.draft = job.result = None
+        job.report, job.chat = {}, []
+        job.messages = ["You rejected this layout, so it was not saved. Your packet is still here: plan it again, or "
+                        "start over."]
+        _set(job, State.REJECTED)
+    tidy(job)
     return job
