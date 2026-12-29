@@ -43,6 +43,9 @@ CREATE INDEX packets_user ON packets(user_id, created_at)
 """, """
 ALTER TABLE packets ADD COLUMN batch TEXT; -- packets uploaded together share a random id
 CREATE INDEX packets_batch ON packets(batch)
+""", """
+ALTER TABLE sign_in_attempts ADD COLUMN address TEXT; -- see accounts.line_of
+CREATE INDEX sign_in_attempts_address ON sign_in_attempts(address, at)
 """)
 
 

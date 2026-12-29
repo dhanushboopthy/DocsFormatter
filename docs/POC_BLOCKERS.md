@@ -35,5 +35,6 @@ Update the Status column as items close.
 - LibreOffice page counts are approximate compared with Word.
 - Stack, JSON-file storage and the floors are assumptions until confirmed.
 - Upload limits, safe XML parsing, 24-hour clean-up on a server, individual accounts, a line of work that survives
-  a restart, and uploading many packets at once are in place. Still missing: a live server with backups and alerts.
+  a restart, and uploading many packets at once are in place. The setup of a server with HTTPS, backups and an
+  alarm is ready ([SERVER.md](SERVER.md)); still missing is the server itself.
 - The allowed-edit list is a guess (B2) and the second example is synthetic (B1).

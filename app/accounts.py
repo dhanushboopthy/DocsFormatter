@@ -7,7 +7,7 @@ sign-in. There is no public sign-up and no reset by email. The first admin is ad
     python -m app.accounts reset dana@example.com
 
 The limits follow the OWASP cheat sheets: scrypt settings, 15 characters without composition rules,
-failures counted per account, and one answer for every kind of failed sign-in.
+failures counted per account and internet line, and one answer for every kind of failed sign-in.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hashlib
+import ipaddress
 import re
 import secrets
 import sqlite3
@@ -27,7 +28,10 @@ from app.db import connect
 
 SCRYPT = {"n": 2**14, "r": 8, "p": 5}
 MIN_PASSWORD, MAX_PASSWORD = 15, 128
-MAX_ATTEMPTS, ATTEMPT_WINDOW_S = 10, 15 * 60
+ATTEMPT_WINDOW_S = 15 * 60
+MAX_ATTEMPTS = 10  # failed tries for one email from one internet line
+MAX_FROM_ADDRESS = 50  # from one line for any email: a whole school can share one
+MAX_FOR_EMAIL = 100  # for one email from everywhere
 SESSION_S, IDLE_S = 8 * 3600, 2 * 3600  # signed out after a working day, or two hours unused
 
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
@@ -153,22 +157,45 @@ def _start_session(db: sqlite3.Connection, user_id: int, hashed: str) -> str | N
     return token if started else None
 
 
-def sign_in(email: str, password: str) -> str | None:
+def line_of(address: str | None) -> str | None:
+    """The internet line that an address belongs to, or None if it does not say who is there.
+
+    A private address is that of a proxy or of the container network. Everyone would share it, and one stranger
+    could use up the tries of all, so those are not counted per address."""
+    try:
+        ip = ipaddress.ip_address(address or "")
+    except ValueError:
+        return None
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    if not ip.is_global:
+        return None
+    return str(ip if ip.version == 4 else ipaddress.ip_network((ip, 64), strict=False))  # one line has all of these
+
+
+def _too_many(db: sqlite3.Connection, email: str, line: str | None, now: float) -> bool:
+    """Counted per person and line, so a stranger's tries do not lock the person out."""
+    def tries(where: str, *values) -> int:
+        return db.execute(f"SELECT COUNT(*) FROM sign_in_attempts WHERE at > ? AND {where}",
+                          (now - ATTEMPT_WINDOW_S, *values)).fetchone()[0]
+    return (tries("email = ? AND address IS ?", email, line) > MAX_ATTEMPTS or tries("email = ?", email) > MAX_FOR_EMAIL
+            or (line is not None and tries("address = ?", line) > MAX_FROM_ADDRESS))
+
+
+def sign_in(email: str, password: str, address: str | None = None) -> str | None:
     """A new session token, or None: wrong email or password, disabled, or too many attempts. The caller
     must not say which. Requests use sign_in_in_turn."""
-    email, now = _clean_email(email), time.time()
+    email, line, now = _clean_email(email), line_of(address), time.time()
     with connect() as db:
         # Counted before the password is checked, so attempts sent at the same time cannot slip past.
-        db.execute("INSERT INTO sign_in_attempts VALUES (?, ?)", (email, now))
-        attempts = db.execute("SELECT COUNT(*) FROM sign_in_attempts WHERE email = ? AND at > ?",
-                              (email, now - ATTEMPT_WINDOW_S)).fetchone()[0]
+        db.execute("INSERT INTO sign_in_attempts (email, at, address) VALUES (?, ?, ?)", (email, now, line))
+        blocked = _too_many(db, email, line, now)
         user = db.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
-    if attempts > MAX_ATTEMPTS or not _matches(password, user["password"] if user else _NO_ONE):
+    if blocked or not _matches(password, user["password"] if user else _NO_ONE):
         return None
     with connect() as db:
         token = _start_session(db, user["id"], user["password"])
         if token:
-            db.execute("DELETE FROM sign_in_attempts WHERE email = ?", (email,))
+            db.execute("DELETE FROM sign_in_attempts WHERE email = ? AND address IS ?", (email, line))
         return token
 
 
@@ -183,12 +210,12 @@ def _count(change: int) -> None:
         _waiting += change
 
 
-async def sign_in_in_turn(email: str, password: str) -> str | None:
+async def sign_in_in_turn(email: str, password: str, address: str | None = None) -> str | None:
     """sign_in, first come first served, without holding a thread while in line. Raises Busy."""
     if _waiting >= MAX_WAITING:
         raise Busy
     _count(1)
-    turn = _door.submit(sign_in, email, password)
+    turn = _door.submit(sign_in, email, password, address)
     turn.add_done_callback(lambda _: _count(-1))  # also when the request is cancelled before its turn
     return await asyncio.wrap_future(turn)
 

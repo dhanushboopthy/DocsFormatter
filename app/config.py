@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     # Uploads and results are deleted this long after last use. 0 = keep them: the default on your own
     # computer. The server image sets 24 (see Dockerfile).
     job_ttl_hours: float = 0
+    backup_days: int = 0  # keep a backup of each of the last days in var/backups; the server image sets 7
+    offsite_backup: bool = False  # deploy/compose.yaml stores them somewhere else too: /healthz then checks that
 
     jobs_dir: Path = Path("./var/jobs")
     rulebooks_dir: Path = Path("./rulebooks")

@@ -64,8 +64,9 @@ def sign_in_page() -> Response:
 
 
 @router.post("/api/sign-in")
-async def sign_in(body: SignIn, response: Response) -> dict:
-    token = await accounts.sign_in_in_turn(body.email, body.password)
+async def sign_in(body: SignIn, request: Request, response: Response) -> dict:
+    # Behind a proxy this is the visitor's address only if FORWARDED_ALLOW_IPS names the proxy (see deploy/).
+    token = await accounts.sign_in_in_turn(body.email, body.password, request.client.host if request.client else None)
     if token is None:
         minutes = accounts.ATTEMPT_WINDOW_S // 60
         raise HTTPException(status_code=401, detail=(  # the same answer whatever the reason

@@ -78,3 +78,5 @@ jobs:
           python scripts/try_server.py http://127.0.0.1:8000 made/*Old.docx
       - if: failure()
         run: docker logs app
+      - name: Rehearse the server setup, with a backup brought back
+        run: python scripts/try_setup.py
