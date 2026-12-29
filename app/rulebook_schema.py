@@ -36,6 +36,7 @@ STATUSES = ("draft", "approved")
 CREATORS = ("hand", "ai", "ai+chat")
 RULE_KEYS = {"id", "match", "op", "args", "continue"}
 RENUMBER_SCHEMES = ("1)", "a)", "i)")
+MARGIN_MAX_IN, FONT_MAX_PT = 2.0, 36.0  # beyond these, no useful room for text is left on a page
 _ID = re.compile(r"^[a-z0-9_]+$")
 
 
@@ -109,10 +110,10 @@ def _check_layout(layout, errs: list[str]) -> None:
     margins = layout.get("page", {}).get("margins_in", {})
     for side in ("top", "right", "bottom", "left"):
         if side in margins:
-            _check_range(errs, f"layout.page.margins_in.{side}", margins[side], lo=fl["margin_min_in"])
+            _check_range(errs, f"layout.page.margins_in.{side}", margins[side], lo=fl["margin_min_in"], hi=MARGIN_MAX_IN)
     size = layout.get("body_font", {}).get("size_pt")
     if size is not None:
-        _check_range(errs, "layout.body_font.size_pt", size, lo=fl["font_min_pt"])
+        _check_range(errs, "layout.body_font.size_pt", size, lo=fl["font_min_pt"], hi=FONT_MAX_PT)
     for k, v in layout.get("paragraph_spacing_pt", {}).items():
         _check_range(errs, f"layout.paragraph_spacing_pt.{k}", v, lo=0, hi=24)
     if "line_spacing" in layout:

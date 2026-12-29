@@ -22,7 +22,9 @@ import httpx
 
 from app.config import settings
 from app.fingerprint import Block, Fingerprint
-from app.rulebook_schema import WORKING_EDIT_OPS, WORKING_OPS, RulebookError, floors, validate_rulebook
+from app.rulebook_schema import (
+    FONT_MAX_PT, MARGIN_MAX_IN, WORKING_EDIT_OPS, WORKING_OPS, RulebookError, floors, validate_rulebook,
+)
 
 # Paragraph style ids that may be described to the model. Free-text style names are never sent.
 ALLOWED_STYLE_IDS: tuple[str, ...] = ("Normal", "Heading1", "Heading2", "Title", "Subtitle")
@@ -47,7 +49,7 @@ The first matching rule wins unless it has "continue": true.
 Allowed ops: {list(WORKING_OPS)}. Useful args: set_paragraph_style {{"style": "from_skin:Heading1"}} using only the
 available_styles; side_by_side {{"columns": 1-4}}; renumber {{"scheme": "1)"}} and no other scheme;
 drop_label {{"label_role": "directions_prefix"}}; collapse_repeated_blanks {{"from": 3, "to": 1}}.
-Hard limits: body font at least {floors()["font_min_pt"]:g} pt, every margin at least {floors()["margin_min_in"]:g} in,
+Hard limits: body font {floors()["font_min_pt"]:g} to {FONT_MAX_PT:g} pt, every margin {floors()["margin_min_in"]:g} to {MARGIN_MAX_IN:g} in,
 paragraph spacing at most 24 pt, line spacing 1.0 to 2.0. Goals: clear headings, fewer pages, nothing removed.
 Any op in {list(WORKING_EDIT_OPS)} must also appear in allowed_edits."""
 

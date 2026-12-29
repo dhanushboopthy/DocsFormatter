@@ -14,7 +14,8 @@ from pathlib import Path
 
 from lxml import etree
 
-from app.docx_parts import NS, W_NS, Package, open_package
+from app.docx_parts import NS, W_NS, Package, open_package, whole
+from app.styles import Styles
 
 W = "{%s}" % W_NS
 MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
@@ -32,45 +33,61 @@ class Numbering:
     def __init__(self, root: etree._Element | None, styles: etree._Element | None):
         self.nums = {} if root is None else {n.get(W + "numId"): n for n in root.findall("w:num", NS)}
         self._abstracts = {} if root is None else {a.get(W + "abstractNumId"): a for a in root.findall("w:abstractNum", NS)}
-        self._styles = {} if styles is None else {s.get(W + "styleId"): s for s in styles.findall("w:style", NS)}
+        self._styles = Styles(styles)
+        # Remembered, as they are asked for every paragraph.
+        self._of_style: dict[str | None, tuple[str | None, int]] = {}
+        self._behind: dict[str, etree._Element | None] = {}
+        self._levels: dict[etree._Element, tuple[dict, dict]] = {}
 
     @classmethod
     def read(cls, pkg: Package) -> Numbering:
         return cls(*(pkg.xml(part) if part in pkg.names else None for part in (PART, "word/styles.xml")))
 
-    def abstract(self, num_id: str, _seen: tuple = ()) -> etree._Element | None:
+    def abstract(self, num_id: str) -> etree._Element | None:
         """The definition behind a list, following a link to a list style."""
-        num = self.nums.get(num_id)
-        found = None if num is None else self._abstracts.get(_val(num.find("w:abstractNumId", NS)))
-        link = None if found is None else _val(found.find("w:numStyleLink", NS))
-        if link is None or num_id in _seen:
-            return found
-        style = self._styles.get(link)
-        target = None if style is None else _val(style.find("w:pPr/w:numPr/w:numId", NS))
-        return self.abstract(target, (*_seen, num_id)) if target else found
+        if num_id not in self._behind:
+            seen: dict[str, None] = {}
+            found, target = None, num_id
+            while target is not None and target not in seen:
+                seen[target] = None
+                num = self.nums.get(target)
+                found = None if num is None else self._abstracts.get(_val(num.find("w:abstractNumId", NS)))
+                link = None if found is None else self._index(found)[1].get("link")
+                target = None if link is None else _val(self._styles.find(link, "w:pPr/w:numPr/w:numId"))
+            self._behind[num_id] = found
+        return self._behind[num_id]
+
+    def _index(self, owner: etree._Element) -> tuple[dict, dict]:
+        """The levels of a definition by number, and by the style that uses them ("link": the list style it links to)."""
+        if owner not in self._levels:
+            by_number: dict[int, etree._Element] = {}
+            by_style: dict[str, object] = {"link": _val(owner.find("w:numStyleLink", NS))}
+            for lvl in owner.findall("w:lvl", NS):
+                by_number.setdefault(whole(lvl.get(W + "ilvl")), lvl)
+                by_style.setdefault(("style", _val(lvl.find("w:pStyle", NS))), lvl.get(W + "ilvl"))
+            self._levels[owner] = by_number, by_style
+        return self._levels[owner]
 
     def level(self, num_id: str, ilvl: int) -> etree._Element | None:
-        for owner in (self.nums[num_id].find(f"w:lvlOverride[@w:ilvl='{ilvl}']", NS), self.abstract(num_id)):
-            found = None if owner is None else owner.find(f"w:lvl[@w:ilvl='{ilvl}']", NS)
-            if found is not None:
-                return found
-        return None
+        changed = self.nums[num_id].find(f"w:lvlOverride[@w:ilvl='{ilvl}']/w:lvl", NS)
+        behind = self.abstract(num_id)
+        return changed if changed is not None or behind is None else self._index(behind)[0].get(ilvl)
 
     def _from_style(self, style_id: str | None) -> tuple[str | None, int]:
-        seen: set[str] = set()
-        while style_id in self._styles and style_id not in seen:
-            seen.add(style_id)
-            style = self._styles[style_id]
-            num_id = _val(style.find("w:pPr/w:numPr/w:numId", NS))
-            if num_id is not None:
-                ilvl = _val(style.find("w:pPr/w:numPr/w:ilvl", NS))
-                abstract = self.abstract(num_id)
-                if ilvl is None and abstract is not None:  # a level can name the style that uses it
-                    linked = [x.get(W + "ilvl") for x in abstract.findall("w:lvl", NS) if _val(x.find("w:pStyle", NS)) == style_id]
-                    ilvl = linked[0] if linked else None
-                return num_id, int(ilvl or 0)
-            style_id = _val(style.find("w:basedOn", NS))
-        return None, 0
+        if style_id not in self._of_style:  # asked for every paragraph
+            self._of_style[style_id] = self._look_up(style_id)
+        return self._of_style[style_id]
+
+    def _look_up(self, style_id: str | None) -> tuple[str | None, int]:
+        found = self._styles.find(style_id, "w:pPr/w:numPr/w:numId")
+        num_id = _val(found)
+        if num_id is None:
+            return None, 0
+        ilvl, abstract = _val(found.getparent().find("w:ilvl", NS)), self.abstract(num_id)
+        if ilvl is None and abstract is not None:  # a level can name the style that uses it
+            style = next(found.iterancestors(W + "style"))
+            ilvl = self._index(abstract)[1].get(("style", style.get(W + "styleId")))
+        return num_id, whole(ilvl)
 
     def of(self, p: etree._Element) -> tuple[str, int] | None:
         """(list id, level) of a paragraph that shows a number or bullet, else None."""
@@ -79,7 +96,7 @@ class Numbering:
         if own_id is not None:
             num_id, ilvl = own_id, 0
         if own_level is not None:
-            ilvl = int(own_level)
+            ilvl = whole(own_level)
         # 0 switches numbering off; a list without a definition shows nothing either.
         return (num_id, ilvl) if num_id and num_id != "0" and self.abstract(num_id) is not None else None
 
@@ -88,6 +105,12 @@ class Numbering:
         used = self.of(p)
         level = self.level(*used) if used and used[1] == 0 else None
         return level is not None and _val(level.find("w:numFmt", NS)) not in ("bullet", "none")
+
+    def own_formats(self, body: etree._Element) -> int:
+        """How many lists count in a way that only newer versions of Word know, such as 001, 002, 003."""
+        used = {u for p in body.iter(W + "p") if (u := self.of(p))}
+        return len({num for num, ilvl in used if (lvl := self.level(num, ilvl)) is not None
+                    and lvl.find(f"{MC}AlternateContent//{W}numFmt") is not None})
 
 
 class Carrier:
@@ -98,17 +121,21 @@ class Carrier:
         self._skin = Numbering(self._root, skin_styles)
         self._nums: dict[str, str] = {}
         self._abstracts: dict[str, str] = {}
+        self._last = {tag: max((int(e.get(W + key)) for e in self._root.findall(f"w:{tag}", NS)), default=0)
+                      for tag, key in (("abstractNum", "abstractNumId"), ("num", "numId"))}
+        self._tail = {tag: (self._root.findall(f"w:{tag}", NS) or [None])[-1] for tag in self._last}
 
-    def _next(self, tag: str, key: str) -> str:
-        return str(max((int(e.get(W + key)) for e in self._root.findall(f"w:{tag}", NS)), default=0) + 1)
+    def _next(self, tag: str) -> str:
+        self._last[tag] += 1
+        return str(self._last[tag])
 
     def _add(self, el: etree._Element, tag: str, before: tuple[str, ...]) -> None:
-        same = self._root.findall(f"w:{tag}", NS)
-        if same:
-            same[-1].addnext(el)
-            return
-        later = next((e for e in self._root if etree.QName(e).localname in before), None)
-        later.addprevious(el) if later is not None else self._root.append(el)
+        if self._tail[tag] is not None:
+            self._tail[tag].addnext(el)
+        else:
+            later = next((e for e in self._root if etree.QName(e).localname in before), None)
+            later.addprevious(el) if later is not None else self._root.append(el)
+        self._tail[tag] = el
 
     def number(self, p: etree._Element, used: tuple[str, int] | None) -> None:
         """Make `p` name its list in the result directly. `used` is what Numbering.of said about it in the
@@ -138,11 +165,11 @@ class Carrier:
             old = abstract.get(W + "abstractNumId")
             # Lists that share a definition keep sharing it: Word counts on from one to the next by it.
             if old not in self._abstracts:
-                self._abstracts[old] = self._next("abstractNum", "abstractNumId")
+                self._abstracts[old] = self._next("abstractNum")
                 new = _stand_alone(abstract)
                 new.set(W + "abstractNumId", self._abstracts[old])
                 self._add(new, "abstractNum", ("num", "numIdMacAtCleanup"))
-            self._nums[num_id] = self._next("num", "numId")
+            self._nums[num_id] = self._next("num")
             num = _stand_alone(self._source.nums[num_id])
             num.set(W + "numId", self._nums[num_id])
             num.find("w:abstractNumId", NS).set(W + "val", self._abstracts[old])

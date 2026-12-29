@@ -25,7 +25,7 @@ from pathlib import Path
 
 from lxml import etree
 
-from app.docx_parts import NS, W_NS, has_leader, open_package, read_parts, write_package
+from app.docx_parts import NS, W_NS, open_package, read_parts, whole, write_package
 from app.edits import blanks_span, label_span, number_span
 from app.fingerprint import extract_blocks
 from app.numbering import PART as NUMBERING_PART
@@ -33,16 +33,21 @@ from app.numbering import Carrier, Numbering
 from app.pictures import Carrier as PictureCarrier
 from app.pictures import Pictures
 from app.rulebook_schema import ALLOWED_EDIT_OPS
+from app.styles import PARAGRAPH_ORDER, TABLE_ORDER, Styles, copy_onto, put
 from app.watermark import apply_watermark
 
 W = "{%s}" % W_NS
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 CELL_PADDING = 216  # Word's own, left and right together, in twentieths of a point
+MIN_MARGIN = 720  # half an inch: a table may stick out this far to the left without leaving the paper
 
 # Run formatting that fights the skin's styles; bold / italic / underline are kept.
 _STRIP_RUN_FORMAT = {"rFonts", "sz", "szCs", "color", "shd", "highlight", "lang", "kern", "position"}
-_AFTER_SIZE = {"highlight", "u", "effect", "bdr", "shd", "fitText", "vertAlign", "rtl", "cs", "em", "lang",
-               "eastAsianLayout", "specVanish", "oMath"}
+_SYMBOL_FONT = re.compile(r"dings|^symbol$|^marlett$|^mt extra$", re.I)
+_BETWEEN_BLANKS = {"sym", "oMath", "drawing", "pict", "object", "br", "cr"}
+# What a run can have from a style that says something, besides a symbol font. Hidden text must stay hidden.
+_SAYS_SOMETHING = ("w:b", "w:i", "w:u", "w:strike", "w:dstrike", "w:vertAlign", "w:vanish")
+_TRACKED_MARKS =("ins", "del", "moveFrom", "moveTo")  # the end of a paragraph was added, deleted or moved
 
 
 @dataclass(frozen=True)
@@ -151,10 +156,21 @@ def _renumber(p: etree._Element) -> bool:
 
 def _collapse_blanks(p: etree._Element, from_: int, to: int) -> bool:
     span = blanks_span(_text(p), from_, to)
-    if not span:
+    if not span or _something_between(p, *span):
         return False
     _replace_span(p, *span, "")
     return True
+
+
+def _something_between(p: etree._Element, start: int, end: int) -> bool:
+    """A symbol, formula, picture or new line stands between these characters: `_text` does not have those."""
+    pos = 0
+    for el in p.iter(etree.Element):
+        if el.tag == W + "t":
+            pos += len(el.text or "")
+        elif start <= pos < end and etree.QName(el).localname in _BETWEEN_BLANKS:
+            return True
+    return False
 
 
 # ---- building the body ------------------------------------------------------------------------
@@ -164,6 +180,7 @@ class _Ctx:
     style_ids: set[str]
     spacing: dict[str, str]
     text_size: str | None  # in half points; None = as in the skin
+    styles: Styles  # the packet's
     numbering: Numbering  # the packet's lists
     carrier: Carrier
     applied: set[str] = field(default_factory=set)
@@ -194,14 +211,23 @@ def _clean_paragraph(p: etree._Element, style: str | None, keep_next: bool, ctx:
     listed = {q: ctx.numbering.of(q) for q in p.iter(W + "p")}  # with the paragraphs of a text box inside it
     for bm in list(p.iter(W + "bookmarkStart", W + "bookmarkEnd")):
         bm.getparent().remove(bm)
+    symbols = _keep_from_styles(p, style, ctx)
     for rpr in p.iter(W + "rPr"):
         for child in list(rpr):
-            if etree.QName(child).localname in _STRIP_RUN_FORMAT:
+            name = etree.QName(child).localname
+            if name in _STRIP_RUN_FORMAT and not (name == "rFonts" and rpr in symbols):
                 rpr.remove(child)
-    old = p.find("w:pPr", NS)
-    lines = []  # lines to write on are content, not formatting
+    # Lines to write on are content, not formatting. A heading gets those of its style from the skin.
+    lines = [e for name in ("w:pBdr", "w:tabs") if (e := ctx.styles.lines(p, name, own_only=bool(style))) is not None]
+    for q in listed:  # a text box keeps the rest of its formatting
+        if q is not p and (ppr := q.find("w:pPr", NS)) is not None:
+            for name in ("w:pBdr", "w:tabs"):
+                if (e := ctx.styles.lines(q, name)) is not None:
+                    put(ppr, e, PARAGRAPH_ORDER)
+    _keep_table_lines(p, ctx)
+    old, marks = p.find("w:pPr", NS), []
     if old is not None:
-        lines = [e for e in (old.find("w:pBdr", NS), old.find("w:tabs", NS) if has_leader(p) else None) if e is not None]
+        marks = [e for name in _TRACKED_MARKS for e in old.findall(f"w:rPr/w:{name}", NS)]
         p.remove(old)
     ppr = etree.Element(W + "pPr")
     if style:
@@ -214,27 +240,54 @@ def _clean_paragraph(p: etree._Element, style: str | None, keep_next: bool, ctx:
         for k, v in ctx.spacing.items():
             sp.set(W + k, v)
     p.insert(0, ppr)
+    if marks or (ctx.text_size and not style):
+        etree.SubElement(ppr, W + "rPr").extend(marks)
     if ctx.text_size and not style:  # headings have the size of their style
-        for r in p.iter(W + "r"):
-            rpr = r.find("w:rPr", NS)
-            if rpr is None:
-                rpr = etree.Element(W + "rPr")
-                r.insert(0, rpr)
-            _set_size(rpr, ctx.text_size)
-        _set_size(etree.SubElement(ppr, W + "rPr"), ctx.text_size)  # an automatic number has the size of its line's end
+        for name in ("sz", "szCs"):
+            size = etree.Element(W + name)
+            size.set(W + "val", ctx.text_size)
+            for r in (ppr, *p.iter(W + "r")):  # an automatic number has the size of its line's end
+                copy_onto(r, size)
     for q, used in listed.items():
         ctx.carrier.number(q, used)
 
 
-def _set_size(rpr: etree._Element, half_points: str) -> None:
-    later = next((e for e in rpr if etree.QName(e).localname in _AFTER_SIZE), None)  # Word wants a fixed order
-    for name in ("sz", "szCs"):
-        el = etree.Element(W + name)
-        el.set(W + "val", half_points)
-        if later is None:
-            rpr.append(el)
-        else:
-            later.addprevious(el)
+def _keep_from_styles(p: etree._Element, style: str | None, ctx: _Ctx) -> set[etree._Element]:
+    """Write onto each run what it has from a style of the packet and must not lose: bold, italic, underline,
+    and a symbol font, in which an "o" is a box. Returns the properties of the runs in a symbol font."""
+    symbols = set()
+    from_paragraph: dict[etree._Element, dict] = {}  # a paragraph can have thousands of runs
+    for r in p.iter(W + "r"):
+        owner = next(r.iterancestors(W + "p"))  # `p`, or a paragraph of a text box inside it
+        if owner not in from_paragraph:
+            from_paragraph[owner] = {} if owner is p and style else {
+                name: ctx.styles.of(owner, f"w:rPr/{name}") for name in (*_SAYS_SOMETHING, "w:rFonts")}
+        for name in _SAYS_SOMETHING:
+            if r.find(f"w:rPr/{name}", NS) is None:
+                found = ctx.styles.of_run(r, name)
+                found = from_paragraph[owner].get(name) if found is None else found
+                if found is not None:
+                    copy_onto(r, found)
+        fonts = _symbol_font(r, [r.find("w:rPr/w:rFonts", NS), ctx.styles.of_run(r, "w:rFonts"), from_paragraph[owner].get("w:rFonts")])
+        if fonts is not None:
+            copy_onto(r, fonts)
+            symbols.add(r.find("w:rPr", NS))
+    return symbols
+
+
+def _symbol_font(r: etree._Element, sources: list[etree._Element | None]) -> etree._Element | None:
+    """The font of a run if its characters mean something else in it. `sources`: nearest first; each may name
+    only some of the fonts."""
+    names = {a: next((s.get(W + a) for s in sources if s is not None and s.get(W + a)), None) for a in ("ascii", "hAnsi")}
+    text = "".join(t.text or "" for t in r.findall("w:t", NS))
+    # Word stores the characters of any symbol font in this range.
+    if not (any(n and _SYMBOL_FONT.search(n) for n in names.values()) or any("\uf000" <= c <= "\uf0ff" for c in text)):
+        return None
+    fonts = etree.Element(W + "rFonts")
+    for a, name in names.items():
+        if name:
+            fonts.set(W + a, name)
+    return fonts if len(fonts.attrib) else None
 
 
 def _process_paragraph(p: etree._Element, role: str, rules: list[dict], ctx: _Ctx):
@@ -307,6 +360,48 @@ def _group_side_by_side(items: list[tuple], width: int, fit: Callable[[etree._El
     return out
 
 
+def _gap() -> etree._Element:
+    """A thin empty line."""
+    p = etree.Element(W + "p")
+    spacing = etree.SubElement(etree.SubElement(p, W + "pPr"), W + "spacing")
+    for name, value in (("before", "0"), ("after", "0"), ("line", "120"), ("lineRule", "exact")):
+        spacing.set(W + name, value)
+    return p
+
+
+def _keep_table_lines(root: etree._Element, ctx: _Ctx) -> None:
+    """Keep what the tables in `root` would lose in the result: borders from a style, and the end of a text."""
+    for row in root.iter(W + "trHeight"):
+        if row.get(W + "hRule") == "exact":  # the text may be larger now, and would be cut off
+            row.set(W + "hRule", "atLeast")
+    for props in root.iter(W + "tblPr"):
+        style = props.find("w:tblStyle", NS)
+        if style is not None and style.get(W + "val") not in ctx.style_ids and props.find("w:tblBorders", NS) is None:
+            borders = ctx.styles.find(style.get(W + "val"), "w:tblPr/w:tblBorders")
+            if borders is not None:
+                put(props, copy.deepcopy(borders), TABLE_ORDER)
+
+
+def _fit_table(tbl: etree._Element, width: int) -> bool:
+    """Make a table that is wider than the page fit. True if it was made narrower."""
+    size, indent = tbl.find("w:tblPr/w:tblW", NS), tbl.find("w:tblPr/w:tblInd", NS)
+    if size is not None and size.get(W + "type") == "pct":
+        return False  # a share of the page: Word fits it
+    columns = sum(whole(c.get(W + "w")) for c in tbl.findall("w:tblGrid/w:gridCol", NS))
+    wide = max(columns, whole(size.get(W + "w")) if size is not None and size.get(W + "type") == "dxa" else 0)
+    left = 0 if indent is None else whole(indent.get(W + "w"))
+    # Word lets the lines of a table stick out by the padding of its cells, so that the text lines up.
+    if wide <= 0 or (left + wide <= width + CELL_PADDING and left >= -MIN_MARGIN):
+        return False
+    if indent is not None:
+        indent.set(W + "w", "0")
+    scale = min(1, width / wide)
+    for el in tbl.iter(W + "gridCol", W + "tcW", W + "tblW"):
+        if el.tag == W + "gridCol" or el.get(W + "type") == "dxa":
+            el.set(W + "w", str(int(whole(el.get(W + "w")) * scale)))
+    return scale < 1
+
+
 def _spacing_attrs(rulebook: dict) -> dict[str, str]:
     layout = rulebook.get("layout", {})
     sp = layout.get("paragraph_spacing_pt", {})
@@ -347,21 +442,32 @@ def build_body(input_docx: Path, rulebook: dict, skin_parts: dict[str, bytes]) -
     pkg = open_package(input_docx)
     try:
         old_body, numbering = pkg.xml("word/document.xml").find("w:body", NS), Numbering.read(pkg)
+        old_styles = Styles.read(pkg)
         pictures = PictureCarrier(Pictures(pkg), skin_parts)
         pictures.carry(old_body)
     finally:
         pkg.close()
 
-    styles = etree.fromstring(skin_parts["word/styles.xml"])
+    skin_root = etree.fromstring(skin_parts["word/document.xml"])
+    skin_body = skin_root.find("w:body", NS)
+    sect = skin_body.find("w:sectPr", NS)
+    for child in list(skin_body):
+        if child is not sect:
+            skin_body.remove(child)
+    width, height = _set_margins(sect, rulebook)
+
+    styles =etree.fromstring(skin_parts["word/styles.xml"])
     ctx = _Ctx(
         style_ids={s.get(W + "styleId") for s in styles.findall("w:style", NS)},
         spacing=_spacing_attrs(rulebook),
         text_size=_text_size(rulebook, styles),
+        styles=old_styles,
         numbering=numbering,
         carrier=Carrier(numbering, skin_parts[NUMBERING_PART], styles),
     )
 
     items: list[tuple] = []
+    narrowed = 0
     for i, el in enumerate(old_body):
         if el.tag == W + "p":
             role = roles.get(i)
@@ -372,25 +478,27 @@ def build_body(input_docx: Path, rulebook: dict, skin_parts: dict[str, bytes]) -
             items.append(("p", p, columns))
         elif el.tag == W + "tbl":
             tbl = copy.deepcopy(el)
-            for p in tbl.iter(W + "p"):
+            # A text box in a cell has paragraphs inside a paragraph; those come along with the outer one.
+            for p in [p for p in tbl.iter(W + "p") if next(p.iterancestors(W + "p"), None) is None]:
                 _clean_paragraph(p, None, False, ctx)
+            _keep_table_lines(tbl, ctx)
+            narrowed += _fit_table(tbl, width)
             items.append(("tbl", tbl, None))
 
-    skin_root = etree.fromstring(skin_parts["word/document.xml"])
-    skin_body = skin_root.find("w:body", NS)
-    sect = skin_body.find("w:sectPr", NS)
-    for child in list(skin_body):
-        if child is not sect:
-            skin_body.remove(child)
-    width, height = _set_margins(sect, rulebook)
     for el in _group_side_by_side(items, width, lambda p, room: pictures.fit(p, room, height)):
         pictures.fit(el, width, height)
+        before = sect.getprevious()
+        if el.tag == W + "tbl" and before is not None and before.tag == W + "tbl":
+            sect.addprevious(_gap())  # Word shows two tables without anything between them as one
         sect.addprevious(el)
 
     xml = etree.tostring(skin_root, xml_declaration=True, encoding="UTF-8", standalone=True)
     applied = sorted(ctx.applied & set(ALLOWED_EDIT_OPS))
+    notes = pictures.notes()
+    if narrowed:
+        notes.append(("1 table was" if narrowed == 1 else f"{narrowed} tables were") + " wider than the page, and made narrower to fit.")
     return BodyResult(document_xml=xml, numbering_xml=ctx.carrier.xml(), applied_edits=applied, skipped_ops=ctx.skipped,
-                      picture_parts=pictures.parts(), notes=pictures.notes())
+                      picture_parts=pictures.parts(), notes=notes)
 
 
 def transform(input_docx: Path, rulebook: dict, form: FormValues, skin: Path, dest: Path) -> TransformResult:

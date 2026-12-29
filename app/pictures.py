@@ -18,10 +18,11 @@ from pathlib import Path
 
 from lxml import etree
 
-from app.docx_parts import R_NS, Package, open_package, target_part
+from app.docx_parts import R_NS, W_NS, Package, open_package, target_part, whole
 from app.watermark import A_NS, CT_NS, IMAGE_REL, REL_NS, V_NS, WP_NS, XPATH_NS
 
 R, A, V, WP = ("{%s}" % ns for ns in (R_NS, A_NS, V_NS, WP_NS))
+W, W10 = "{%s}" % W_NS, "{urn:schemas-microsoft-com:office:word}"
 MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
 RELS = "word/_rels/document.xml.rels"
 TYPES = "[Content_Types].xml"
@@ -77,6 +78,16 @@ def floating_old(root: etree._Element) -> int:
                if not _is_fallback(el) and re.search(r"position:\s*absolute", el.getparent().get("style", "")))
 
 
+def floating_shapes(root: etree._Element) -> int:
+    """Drawings without a picture that lie over or under the text. They stay as they are."""
+    new = sum(1 for a in root.iter(WP + "anchor") if a.find(WP + "wrapNone") is not None and a.find(f".//{A}blip") is None)
+    old = sum(1 for pict in root.iter(W + "pict") if not _is_fallback(pict)
+              and pict.find(f".//{V}imagedata") is None
+              and all(w.get("type", "none") == "none" for w in pict.iter(W10 + "wrap"))
+              and any(re.search(r"position:\s*absolute", shape.get("style", "")) for shape in pict.iterchildren(etree.Element)))
+    return new + old
+
+
 def _is_fallback(el: etree._Element) -> bool:
     """Part of the second copy of a drawing that Word writes for old versions."""
     return next(el.iterancestors(MC + "Fallback"), None) is not None
@@ -89,7 +100,7 @@ class Carrier:
         self._source, self._skin = source, skin_parts
         self._ids: dict[str, str] = {}
         self._media: dict[str, tuple[str, bytes]] = {}  # new part -> kind, content
-        self.shrunk = self.moved = 0
+        self.shrunk = self.moved = self.shapes = 0
 
     def carry(self, root: etree._Element) -> None:
         """Point every picture in `root` at its copy, and take floating pictures off the text."""
@@ -103,8 +114,15 @@ class Carrier:
                     extra.getparent().remove(extra)
             for empty in [e for e in el.findall(f"{A}extLst") if len(e) == 0]:
                 el.remove(empty)
+        self.shapes += floating_shapes(root)
+        floating: dict[etree._Element, list[etree._Element]] = {}
         for anchor in _drawings(root, "anchor"):
-            self._settle(anchor)
+            floating.setdefault(next(anchor.iterancestors(W + "p"), root), []).append(anchor)
+        for p, anchors in floating.items():
+            labelled = any(a.find(f".//{A}blip") is None for a in p.iter(WP + "anchor"))  # with shapes drawn on it
+            for anchor in anchors:
+                self._settle(anchor, labelled)
+            self._release(p)
 
     def _use(self, part: str) -> str:
         if part not in self._ids:
@@ -116,20 +134,34 @@ class Carrier:
             self._media[f"word/media/packet{n}.{KINDS[kind]}"] = kind, self._source.read(part)
         return self._ids[part]
 
-    def _settle(self, anchor: etree._Element) -> None:
+    def _settle(self, anchor: etree._Element, labelled: bool) -> None:
+        """Take a floating picture off the text and off other pictures."""
         for wrap in anchor.findall(WP + "wrapNone"):  # in front of or behind the text
             wrap.addprevious(etree.Element(WP + "wrapSquare", wrapText="largest"))
             anchor.remove(wrap)
             anchor.set("behindDoc", "0")
-        places = [v for v in anchor.iter(WP + "positionV") if v.get("relativeFrom") not in _WITH_TEXT]
-        if places or anchor.get("simplePos") == "1":
-            anchor.set("simplePos", "0")
-            for place in places:
-                place.set("relativeFrom", "paragraph")
-                for old in list(place):
-                    place.remove(old)
-                etree.SubElement(place, WP + "posOffset").text = "0"
-            self.moved += 1
+        if not labelled:
+            anchor.set("allowOverlap", "0")
+
+    def _release(self, p: etree._Element) -> None:
+        """Tie what is fixed to a place on the page to this paragraph, and keep it arranged as it is."""
+        fixed = []
+        for anchor in p.iter(WP + "anchor"):
+            places = [v for v in anchor.iter(WP + "positionV") if v.get("relativeFrom") not in _WITH_TEXT]
+            if places or anchor.get("simplePos") == "1":
+                anchor.set("simplePos", "0")
+                self.moved += anchor.find(f".//{A}blip") is not None
+                fixed += [(v, v.get("relativeFrom"), v.find(WP + "posOffset")) for v in places]
+        top: dict[str, int] = {}
+        for _, start, offset in fixed:
+            if offset is not None:
+                top[start] = min(top.get(start, whole(offset.text)), whole(offset.text))
+        for place, start, offset in fixed:
+            down = 0 if offset is None else whole(offset.text) - top[start]
+            place.set("relativeFrom", "paragraph")
+            for old in list(place):
+                place.remove(old)
+            etree.SubElement(place, WP + "posOffset").text = str(down)
 
     def fit(self, root: etree._Element, width: int, height: int) -> None:
         """Make pictures larger than this space (in twentieths of a point) smaller, in proportion."""
@@ -138,17 +170,16 @@ class Carrier:
             inner = drawing.find(f"{A}graphic/{A}graphicData/*/*/{A}xfrm/{A}ext")
             if extent is None or (inner is None and drawing.find(f".//{A}xfrm") is not None):
                 continue  # a drawing canvas: its pieces have sizes of their own
-            cx, cy = int(extent.get("cx")), int(extent.get("cy"))
+            cx, cy = whole(extent.get("cx")), whole(extent.get("cy"))
             scale = min(1, width * EMU_PER_TWIP / max(cx, 1), height * EMU_PER_TWIP / max(cy, 1))
-            if scale < 1:
-                for el in filter(lambda e: e is not None, (extent, inner)):
-                    el.set("cx", str(int(int(el.get("cx")) * scale)))
-                    el.set("cy", str(int(int(el.get("cy")) * scale)))
-                self.shrunk += 1
-            room = max(0, width * EMU_PER_TWIP - int(extent.get("cx")))
+            for el in filter(lambda e: e is not None, (extent, inner)):
+                for side in ("cx", "cy"):
+                    el.set(side, str(int(whole(el.get(side)) * scale)))
+            self.shrunk += scale < 1
+            room = max(0, width * EMU_PER_TWIP - whole(extent.get("cx")))
             for offset in drawing.findall(f"{WP}positionH/{WP}posOffset"):
                 if offset.getparent().get("relativeFrom") in ("column", "margin"):
-                    offset.text = str(min(max(int(offset.text), 0), room))
+                    offset.text = str(min(max(whole(offset.text), 0), room))
         for data in root.iter(V + "imagedata"):
             if not _is_fallback(data):
                 self._fit_old(data.getparent(), width / 20, height / 20)
@@ -156,7 +187,7 @@ class Carrier:
     def _fit_old(self, shape: etree._Element, width: float, height: float) -> None:
         points = {"pt": 1, "in": 72}
         size = {k: float(n) * points[unit] for k, n, unit in
-                re.findall(r"(?<![-\w])(width|height):\s*([\d.]+)(pt|in)", shape.get("style", ""))}
+                re.findall(r"(?<![-\w])(width|height):\s*(\d+(?:\.\d+)?|\.\d+)(pt|in)", shape.get("style", ""))}
         if len(size) == 2 and (scale := min(1, width / max(size["width"], 1), height / max(size["height"], 1))) < 1:
             style = re.sub(r"(?<![-\w])(width|height):[^;]*", lambda m: f"{m[1]}:{size[m[1]] * scale:.1f}pt", shape.get("style"))
             shape.set("style", style)
@@ -179,7 +210,9 @@ class Carrier:
             return "1 picture was" if n == 1 else f"{n} pictures were"
         return [note for n, note in (
             (self.shrunk, f"{count(self.shrunk)} larger than the page or column, and made smaller to fit."),
-            (self.moved, f"{count(self.moved)} fixed to a place on its page, and now next to its paragraph."),
+            (self.moved, f"{count(self.moved)} fixed to a place on the page, and now next to the paragraph."),
+            (self.shapes, ("There is 1 floating text box or shape" if self.shapes == 1 else f"There are {self.shapes} floating text boxes or shapes")
+             + ". The text may have moved, so please check that none of it is covered."),
         ) if n]
 
 

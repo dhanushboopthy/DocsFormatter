@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-_LABEL = re.compile(r"\s*[A-Za-z][A-Za-z ]{1,19}:\s+")   # "Directions: "
+_LABEL = re.compile(r"\s*(Directions?|Instructions?)\s*:\s+", re.I)  # not "Remember: ", which says something
 _LEADING_NUMBER = re.compile(r"\s*(\d+)\.(?=\s)")          # "12. "
 _BLANK = re.compile(r"_{3,}")                              # a write-in line
 
@@ -28,12 +28,17 @@ def number_span(text: str) -> tuple[int, int] | None:
 
 
 def blanks_span(text: str, from_: int = 3, to: int = 1) -> tuple[int, int] | None:
-    """With `from_` or more write-in lines, everything after the first `to` of them."""
-    groups = list(_BLANK.finditer(text))
-    if len(groups) < from_ or to < 1:
-        return None
-    start, end = groups[to - 1].end(), groups[-1].end()
-    return (start, end) if end > start else None
+    """With `from_` or more write-in lines in a row, those after the first `to` of them. Only spaces may be
+    between them: the blanks of a sentence to fill in all stay."""
+    row: list[re.Match] = []
+    for blank in [*_BLANK.finditer(text), None]:
+        if blank and (not row or not text[row[-1].end():blank.start()].strip()):
+            row.append(blank)
+            continue
+        if len(row) >= from_ and 1 <= to < len(row):
+            return row[to - 1].end(), row[-1].end()
+        row = [blank]
+    return None
 
 
 def apply_edits(text: str, edits: list[str], collapse: tuple[int, int] = DEFAULT_COLLAPSE) -> str:

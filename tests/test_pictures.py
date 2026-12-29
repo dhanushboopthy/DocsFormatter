@@ -201,7 +201,7 @@ def test_a_picture_fixed_to_its_page_moves_to_its_paragraph(pictures):
     place = body.find(".//wp:positionV", X)
     assert place.get("relativeFrom") == "paragraph" and [(etree.QName(e).localname, e.text) for e in place] == [("posOffset", "0")]
     assert body.find(".//wp:wrapSquare", X).get("wrapText") == "left"
-    assert any("1 picture was fixed to a place on its page" in w for w in job.report["warnings"])
+    assert any("1 picture was fixed to a place on the page" in w for w in job.report["warnings"])
 
 
 def test_a_floating_picture_stays_inside_the_text(pictures):

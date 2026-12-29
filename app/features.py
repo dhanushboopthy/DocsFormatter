@@ -17,6 +17,7 @@ from lxml import etree
 
 from app.docx_parts import NS as BASE_NS
 from app.docx_parts import R_NS, W_NS, Package, open_package, target_part
+from app.numbering import Numbering
 from app.pictures import PICTURE_TAGS, Pictures, floating_old
 
 W = "{%s}" % W_NS
@@ -29,7 +30,8 @@ A = "{%s}" % NS["a"]
 _PICTURE = ".//a:blip | .//v:imagedata"
 _DRAWING_LINKS = (A + "hlinkClick", A + "hlinkHover", A + "hlinkMouseOver")
 _NOT_A_BLOCK = {"p", "tbl", "sectPr", "bookmarkStart", "bookmarkEnd", "proofErr", "permStart", "permEnd"}
-_REFERENCE_FIELD = re.compile(r"\b(PAGEREF|REF|NOTEREF|TOC)\b|\bHYPERLINK\b.*\\l", re.I)
+# Fields that show something from another place in the document, or from another file.
+_REFERENCE_FIELD = re.compile(r"\s*(PAGEREF|REF|NOTEREF|TOC|INCLUDETEXT|LINK|DDE|DDEAUTO)\b", re.I)
 _PAGE_NUMBER_ONLY = re.compile(r"(page|of|\d|\W)*", re.I)  # the skin has its own page number
 
 
@@ -51,6 +53,8 @@ def cannot_keep(docx: Path) -> list[str]:
             _count(blocks, "form field or block", "form fields or blocks"),
             "its own header or footer" if _own_header(pkg, body) else None,
             "landscape pages or text in columns" if _special_pages(body) else None,
+            "line numbers in the margin" if body.find(".//w:sectPr/w:lnNumType", NS) is not None else None,
+            _count(Numbering.read(pkg).own_formats(body), "list with a number format of its own", "lists with a number format of their own"),
         ]
     finally:
         pkg.close()
@@ -73,15 +77,38 @@ def _number(body: etree._Element, *names: str) -> int:
 
 def _links(body: etree._Element) -> int:
     """Web links, and links and references to a place in the document (bookmarks are not kept)."""
-    fields = [f.text or "" for f in body.iter(W + "instrText")] + [f.get(W + "instr", "") for f in body.iter(W + "fldSimple")]
     on_drawings = sum(any(True for _ in d.iter(*_DRAWING_LINKS)) for d in body.iter(W + "drawing"))
-    return _number(body, "hyperlink") + on_drawings + sum(bool(_REFERENCE_FIELD.search(f)) for f in fields)
+    return _number(body, "hyperlink") + on_drawings + sum(map(_refers, _fields(body)))
+
+
+def _refers(field: str) -> bool:
+    # Only the name counts, not a word in an address. Two simple steps for a link to a place inside the document:
+    # one pattern for both would take minutes on a field made to be slow.
+    link = field.lstrip()[:9].upper() == "HYPERLINK"
+    return bool(_REFERENCE_FIELD.match(field)) or (link and re.search(r'\\l[\s"]', field, re.I) is not None)
+
+
+def _fields(body: etree._Element) -> list[str]:
+    """The instruction of each field. Word may split one over several runs, and put a field inside another."""
+    done: list[list[str]] = []
+    open_: list[list[str]] = []
+    for el in body.iter(W + "fldChar", W + "instrText", W + "fldSimple"):
+        if el.tag == W + "fldSimple":
+            done.append([el.get(W + "instr", "")])
+        elif el.tag == W + "instrText":
+            open_[-1].append(el.text or "") if open_ else done.append([el.text or ""])
+        elif el.get(W + "fldCharType") == "begin":
+            open_.append([])
+        elif el.get(W + "fldCharType") == "end" and open_:
+            done.append(open_.pop())
+    return ["".join(parts) for parts in done + open_]
 
 
 def _other_references(body: etree._Element) -> int:
     """Anything else that points at another part of the file: charts, diagrams, imported text."""
     known = {W + "hyperlink", W + "headerReference", W + "footerReference", *_DRAWING_LINKS, *PICTURE_TAGS}
-    inside = {W + "object", A + "blip"}  # counted already; what a picture has inside is a second copy of it
+    # Counted already; or a second copy of a picture; or page setup, such as the settings of a printer.
+    inside = {W + "object", A + "blip", W + "sectPr"}
     return sum(
         1 for el in body.iter(etree.Element)
         if el.tag not in known and any(name.startswith("{%s}" % R_NS) for name in el.attrib)

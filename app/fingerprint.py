@@ -13,8 +13,9 @@ from pathlib import Path
 
 from lxml import etree
 
-from app.docx_parts import NS, W_NS, open_package, shows_something
+from app.docx_parts import NS, W_NS, open_package, whole
 from app.numbering import Numbering
+from app.styles import Styles, shows_something
 from app.watermark import A_NS
 
 W = "{%s}" % W_NS
@@ -51,7 +52,7 @@ def _paragraph_facts(p: etree._Element) -> dict:
     style = style_el.get(W + "val") if style_el is not None else None
     runs = p.findall("w:r", NS)
     bold = any(r.find("w:rPr/w:b", NS) is not None for r in runs)
-    sizes = [int(s.get(W + "val")) / 2 for r in runs for s in r.findall("w:rPr/w:sz", NS)]
+    sizes = [whole(s.get(W + "val")) / 2 for r in runs for s in r.findall("w:rPr/w:sz", NS)]
     return {
         "style": style,
         "bold": bold,
@@ -61,7 +62,6 @@ def _paragraph_facts(p: etree._Element) -> dict:
         "drawing": p.find(".//w:drawing", NS) is not None,
         "picture": p.find(".//w:drawing//{%s}blip" % A_NS, NS) is not None,
         "line": "".join(t.text or "" for t in p.iter(W + "t")),  # "text" has the numbers of a drawing's position too
-        "shows": shows_something(p),
     }
 
 
@@ -92,7 +92,7 @@ def extract_blocks(docx: Path) -> list[Block]:
     """Parse word/document.xml into ordered blocks with a role each. Blank paragraphs are skipped."""
     pkg = open_package(docx)
     try:
-        body, numbering = pkg.xml("word/document.xml").find("w:body", NS), Numbering.read(pkg)
+        body, numbering, styles = pkg.xml("word/document.xml").find("w:body", NS), Numbering.read(pkg), Styles.read(pkg)
     finally:
         pkg.close()
 
@@ -101,7 +101,7 @@ def extract_blocks(docx: Path) -> list[Block]:
         if el.tag == W + "p":
             facts = _paragraph_facts(el)
             facts["counts"] = numbering.counts(el)
-            facts["shows"] = facts["shows"] or numbering.of(el) is not None
+            facts["shows"] = shows_something(el, styles) or numbering.of(el) is not None
             role = _classify_paragraph(facts, first_block=not blocks)
             if role is None:
                 continue
