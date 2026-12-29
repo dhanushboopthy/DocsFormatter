@@ -5,9 +5,10 @@ import shutil
 import subprocess
 
 import pytest
+from conftest import CONTENT_TYPES
 from lxml import etree
 from test_content_loss import NS as XMLNS
-from test_content_loss import convert, p, packet, t, tbl  # noqa: F401
+from test_content_loss import convert, p, packet, rel, t, tbl  # noqa: F401
 
 from app.docx_parts import NS, W_NS, read_parts
 from app.fingerprint import extract_blocks
@@ -39,7 +40,13 @@ STYLES = f"""<w:styles {XMLNS}>
 <w:style w:type="paragraph" w:styleId="Roman"><w:pPr><w:numPr><w:numId w:val="3"/></w:numPr></w:pPr></w:style>
 <w:style w:type="numbering" w:styleId="Linked"><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style>
 </w:styles>"""
-PARTS = {"word/numbering.xml": NUMBERING, "word/styles.xml": STYLES}
+# Declared and linked as in a file from Word: LibreOffice ignores parts that are only lying in the package.
+RELS = rel("rId1", "numbering", "numbering.xml") + rel("rId2", "styles", "styles.xml")
+_KINDS = "".join(
+    f'<Override PartName="/word/{part}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.{part}+xml"/>'
+    for part in ("numbering", "styles"))
+PARTS = {"word/numbering.xml": NUMBERING, "word/styles.xml": STYLES,
+         "[Content_Types].xml": CONTENT_TYPES.replace("</Types>", _KINDS + "</Types>")}
 
 
 def item(text, num, lvl=0):
@@ -54,7 +61,7 @@ def styled(text, style, more=""):
 def lists(packet, convert):  # noqa: F811
     """Convert a body that uses the lists above; returns (source, result) after the usual checks."""
     def _lists(body):
-        source = packet(body, parts=PARTS)
+        source = packet(body, rels=RELS, parts=PARTS)
         job = convert(source)
         assert job.state is State.OUTPUT_VALIDATED, job.messages
         return source, job.result_file("docx")
