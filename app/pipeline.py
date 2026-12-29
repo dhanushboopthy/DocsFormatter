@@ -99,8 +99,8 @@ def _convert(job: Job, rulebook: dict) -> None:
             shutil.copyfile(pdf, job.dir / "output.pdf")
         _set(job, State.OUTPUT_VALIDATED)
         if job.file_name:
-            weeks.record(job.file_name, job.form["week"])
-        subjects.record(job.form["subject"])
+            weeks.record(job.file_name, job.form["week"], job.owner)
+        subjects.record(job.form["subject"], job.owner)
     else:
         output.unlink(missing_ok=True)  # a failing output is never offered
         job.messages += out_report.errors

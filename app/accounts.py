@@ -13,12 +13,14 @@ failures counted per account, and one answer for every kind of failed sign-in.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import hashlib
 import re
 import secrets
 import sqlite3
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from app.db import connect
@@ -30,7 +32,18 @@ SESSION_S, IDLE_S = 8 * 3600, 2 * 3600  # signed out after a working day, or two
 
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 _LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"  # none that look alike: a temporary password is read aloud
-_hashing = threading.Semaphore(2)  # each hash takes 16 MB and a third of a second
+# Checking a password takes 16 MB and a third of a second, and anyone on the internet can ask for it. So
+# sign-ins stand in a line of their own, two at a time, and hold no thread that the rest of the app needs.
+# People who are already signed in (adding someone, a new password) do not stand in that line.
+_door = ThreadPoolExecutor(max_workers=2, thread_name_prefix="sign-in")
+_inside = ThreadPoolExecutor(max_workers=1, thread_name_prefix="password")
+MAX_WAITING = 100  # about 20 seconds
+_waiting = 0
+_count_lock = threading.Lock()
+
+
+class Busy(Exception):
+    """The line of sign-ins is too long. Nothing was done; try again."""
 
 
 @dataclass(frozen=True)
@@ -48,13 +61,12 @@ NOBODY = User(id=None)  # sign-in is off, or the page is public
 # ---- passwords ---------------------------------------------------------------------------------
 
 def _hash(password: str, salt: bytes) -> str:
-    with _hashing:
-        digest = hashlib.scrypt(password.encode("utf-8", "surrogatepass"), salt=salt, **SCRYPT, maxmem=64 * 2**20)
+    digest = hashlib.scrypt(password.encode("utf-8", "surrogatepass"), salt=salt, **SCRYPT, maxmem=64 * 2**20)
     return f"scrypt${salt.hex()}${digest.hex()}"
 
 
 def _new_hash(password: str) -> str:
-    return _hash(password, secrets.token_bytes(16))
+    return _inside.submit(_hash, password, secrets.token_bytes(16)).result()
 
 
 _NO_ONE = f"scrypt${'00' * 16}$"  # checked for an unknown email, so the answer takes as long
@@ -113,9 +125,15 @@ def reset(user_id: int) -> str:
 
 
 def set_disabled(user_id: int, disabled: bool) -> None:
-    """Raises LookupError. A disabled person is signed out at once and cannot sign in."""
+    """A disabled person is signed out at once and cannot sign in. Raises LookupError, or ValueError for the
+    last admin, as no one could manage the app then."""
     with connect() as db:
-        if not db.execute("UPDATE users SET disabled = ? WHERE id = ?", (disabled, user_id)).rowcount:
+        if not db.execute(
+                "UPDATE users SET disabled = :disabled WHERE id = :id AND (NOT :disabled OR NOT is_admin OR EXISTS "
+                "(SELECT 1 FROM users o WHERE o.id != :id AND o.is_admin AND NOT o.disabled))",
+                {"disabled": disabled, "id": user_id}).rowcount:
+            if db.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone():
+                raise ValueError("This is the only admin, so the account must stay enabled.")
             raise LookupError("no such person")
         db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
 
@@ -126,15 +144,18 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def _start_session(db: sqlite3.Connection, user_id: int) -> str:
+def _start_session(db: sqlite3.Connection, user_id: int, hashed: str) -> str | None:
+    """A session token, or None if `hashed` is no longer this person's password or they are disabled. One
+    statement checks and writes, so a change made at the same moment comes either before or after it."""
     token, now = secrets.token_urlsafe(32), time.time()
-    db.execute("INSERT INTO sessions VALUES (?, ?, ?, ?)", (_token_hash(token), user_id, now, now))
-    return token
+    started = db.execute("INSERT INTO sessions SELECT ?, id, ?, ? FROM users WHERE id = ? AND password = ? AND NOT disabled",
+                         (_token_hash(token), now, now, user_id, hashed)).rowcount
+    return token if started else None
 
 
 def sign_in(email: str, password: str) -> str | None:
     """A new session token, or None: wrong email or password, disabled, or too many attempts. The caller
-    must not say which."""
+    must not say which. Requests use sign_in_in_turn."""
     email, now = _clean_email(email), time.time()
     with connect() as db:
         # Counted before the password is checked, so attempts sent at the same time cannot slip past.
@@ -142,16 +163,34 @@ def sign_in(email: str, password: str) -> str | None:
         attempts = db.execute("SELECT COUNT(*) FROM sign_in_attempts WHERE email = ? AND at > ?",
                               (email, now - ATTEMPT_WINDOW_S)).fetchone()[0]
         user = db.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
-    right = _matches(password, user["password"] if user else _NO_ONE)
-    if not right or attempts > MAX_ATTEMPTS:
+    if attempts > MAX_ATTEMPTS or not _matches(password, user["password"] if user else _NO_ONE):
         return None
     with connect() as db:
-        # Read again: the password or the account may have changed while the hash was computed.
-        if not db.execute("SELECT 1 FROM users WHERE id = ? AND password = ? AND NOT disabled",
-                          (user["id"], user["password"])).fetchone():
-            return None
-        db.execute("DELETE FROM sign_in_attempts WHERE email = ?", (email,))
-        return _start_session(db, user["id"])
+        token = _start_session(db, user["id"], user["password"])
+        if token:
+            db.execute("DELETE FROM sign_in_attempts WHERE email = ?", (email,))
+        return token
+
+
+def waiting() -> int:
+    """How many sign-ins are in line or being checked."""
+    return _waiting
+
+
+def _count(change: int) -> None:
+    global _waiting
+    with _count_lock:
+        _waiting += change
+
+
+async def sign_in_in_turn(email: str, password: str) -> str | None:
+    """sign_in, first come first served, without holding a thread while in line. Raises Busy."""
+    if _waiting >= MAX_WAITING:
+        raise Busy
+    _count(1)
+    turn = _door.submit(sign_in, email, password)
+    turn.add_done_callback(lambda _: _count(-1))  # also when the request is cancelled before its turn
+    return await asyncio.wrap_future(turn)
 
 
 def user_for(token: str | None) -> User | None:
@@ -185,7 +224,7 @@ def change_password(user: User, current: str, new: str) -> str:
         raise ValueError("Please choose a password that is different from the current one.")
     with connect() as db:
         stored = db.execute("SELECT password FROM users WHERE id = ?", (user.id,)).fetchone()["password"]
-    if not _matches(current, stored):
+    if not _inside.submit(_matches, current, stored).result():
         raise ValueError("The current password is not right.")
     hashed = _new_hash(new)
     with connect() as db:
@@ -193,7 +232,7 @@ def change_password(user: User, current: str, new: str) -> str:
                           (hashed, user.id, stored)).rowcount:
             raise ValueError("This account was changed meanwhile. Please sign in again.")
         db.execute("DELETE FROM sessions WHERE user_id = ?", (user.id,))
-        return _start_session(db, user.id)
+        return _start_session(db, user.id, hashed)
 
 
 def purge() -> None:
@@ -223,6 +262,7 @@ def main(argv: list[str] | None = None) -> None:
             if not found:
                 raise ValueError(f"{args.email} has no account.")
             password = reset(found[0])
+            set_disabled(found[0], False)  # this command is the way back in, also for a disabled admin
     except ValueError as e:
         parser.exit(1, f"{e}\n")
     print(f"Temporary password for {_clean_email(args.email)}: {password}\nIt must be changed at the first sign-in.")

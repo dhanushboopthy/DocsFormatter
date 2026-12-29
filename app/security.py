@@ -15,6 +15,7 @@ from app.config import settings
 
 PUBLIC = {"/healthz", "/sign-in", "/api/sign-in"}
 WITH_TEMPORARY_PASSWORD = {"/api/me", "/api/password", "/api/sign-out"}  # all it may be used for
+MAX_JSON_BYTES = 16 * 1024  # everything but an upload; a large body would keep the server busy just reading it
 PAGES = {"/", "/admin"}  # opened by a person, who is sent to the sign-in page instead of shown an error
 HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -36,19 +37,20 @@ def _bad_request(request: Request) -> Response | None:
     length = request.headers.get("content-length", "")
     if not length.isdigit() and "transfer-encoding" in request.headers:
         return JSONResponse({"detail": "The upload size is missing."}, status_code=411)
-    limit_mb = settings.max_upload_mb + settings.max_watermark_mb + 1  # 1 MB for the form itself
-    if length.isdigit() and int(length) > limit_mb * 1024 * 1024:
-        return JSONResponse(
-            {"detail": f"The file is too large. Packets can be up to {settings.max_upload_mb} MB."}, status_code=413)
+    size = int(length) if length.isdigit() else 0
+    if request.url.path == "/api/jobs":
+        limit_mb = settings.max_upload_mb + settings.max_watermark_mb + 1  # 1 MB for the form itself
+        if size > limit_mb * 1024 * 1024:
+            return JSONResponse(
+                {"detail": f"The file is too large. Packets can be up to {settings.max_upload_mb} MB."}, status_code=413)
+    elif size > MAX_JSON_BYTES:
+        return JSONResponse({"detail": "The request is too large."}, status_code=413)
     return None
 
 
 def _identify(request: Request) -> Response | None:
     """Set request.state.user, or return the refusal."""
     path = request.url.path
-    request.state.user = accounts.NOBODY
-    if not settings.sign_in or path in PUBLIC or path.startswith("/static/"):
-        return None
     user = accounts.user_for(request.cookies.get(cookie_name()))
     if user and (not user.must_change or path in WITH_TEMPORARY_PASSWORD):
         request.state.user = user
@@ -61,7 +63,11 @@ def _identify(request: Request) -> Response | None:
 
 
 async def guard(request: Request, call_next) -> Response:
-    response = _bad_request(request) or await run_in_threadpool(_identify, request) or await call_next(request)
+    path = request.url.path
+    request.state.user = accounts.NOBODY
+    is_open = not settings.sign_in or path in PUBLIC or path.startswith("/static/")
+    response = _bad_request(request) or (None if is_open else await run_in_threadpool(_identify, request))
+    response = response or await call_next(request)
     for name, value in HEADERS.items():
         response.headers.setdefault(name, value)
     if not request.url.path.startswith("/static/"):

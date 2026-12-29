@@ -71,6 +71,12 @@ async def _unexpected(_: Request, exc: Exception) -> JSONResponse:
     return JSONResponse({"detail": "Something went wrong on the server. Please try again."}, status_code=500)
 
 
+@app.exception_handler(accounts.Busy)
+async def _busy(_: Request, exc: accounts.Busy) -> JSONResponse:
+    return JSONResponse({"detail": "Many people are signing in right now. Please try again in a moment."},
+                        status_code=503, headers={"Retry-After": "2"})
+
+
 def own_job(job_id: str, request: Request) -> Job:
     """The job in the path. Every route with a job id must get it from here: someone else's job answers
     like one that does not exist."""
@@ -151,14 +157,14 @@ def healthz() -> JSONResponse:
 
 
 @app.get("/api/options")
-def options() -> dict:
-    return {"levels": list(settings.levels), "subjects": subjects.suggestions()}
+def options(request: Request) -> dict:
+    return {"levels": list(settings.levels), "subjects": subjects.suggestions(request.state.user.id)}
 
 
 @app.get("/api/weeks/next")
-def suggested_week(name: str) -> dict:
-    """The week to suggest for a file with this name: one after its last converted week, else 1."""
-    return {"week": weeks.next_week(name)}
+def suggested_week(name: str, request: Request) -> dict:
+    """The week to suggest for a file with this name: one after the person's last converted week, else 1."""
+    return {"week": weeks.next_week(name, request.state.user.id)}
 
 
 @app.post("/api/jobs")

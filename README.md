@@ -53,8 +53,11 @@ copy at `skin/template.docx` before running the sample tests; tests skip when th
 - An admin adds people on the **Manage** page and passes on a temporary password, which is changed at the first
   sign-in. There is no public sign-up and no reset by email.
 - An admin who is locked out gets a new temporary password on the server: `python -m app.accounts reset EMAIL`.
+  This also enables a disabled account.
 - Passwords have at least 15 characters. Ten failed tries lock sign-in for that email for 15 minutes. A session
   ends after 8 hours, or 2 hours unused.
+- Someone who knows a person's email can keep that lock going by guessing. People already signed in are not
+  affected. On a server, also limit sign-in attempts per address in the HTTPS proxy.
 - **My packets** keeps names and dates for 90 days (`HISTORY_DAYS`), longer than the files.
 - Accounts, sessions and history are in `var/app.db` (SQLite).
 

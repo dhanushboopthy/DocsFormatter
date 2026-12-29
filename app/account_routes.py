@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
@@ -63,14 +64,15 @@ def sign_in_page() -> Response:
 
 
 @router.post("/api/sign-in")
-def sign_in(body: SignIn, response: Response) -> dict:
-    token = accounts.sign_in(body.email, body.password)
+async def sign_in(body: SignIn, response: Response) -> dict:
+    token = await accounts.sign_in_in_turn(body.email, body.password)
     if token is None:
         minutes = accounts.ATTEMPT_WINDOW_S // 60
         raise HTTPException(status_code=401, detail=(  # the same answer whatever the reason
             f"That email and password do not match an active account. After several tries, wait {minutes} minutes."))
     _set_cookie(response, token)
-    return {"must_change": accounts.user_for(token).must_change}
+    user = await run_in_threadpool(accounts.user_for, token)
+    return {"must_change": bool(user and user.must_change)}
 
 
 @router.post("/api/sign-out")
@@ -125,7 +127,6 @@ def add_person(body: NewPerson) -> dict:
 
 
 def _not_yourself(user_id: int, request: Request) -> int:
-    # So there is always an admin left who can sign in.
     if user_id == request.state.user.id:
         raise HTTPException(status_code=409, detail="You cannot do this to your own account.")
     return user_id
@@ -137,6 +138,8 @@ def change_person(body: PersonChange, user_id: int = Depends(_not_yourself)) -> 
         accounts.set_disabled(user_id, body.disabled)
     except LookupError:
         raise HTTPException(status_code=404, detail="That person no longer exists.")
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     return {}
 
 

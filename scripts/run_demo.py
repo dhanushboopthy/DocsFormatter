@@ -18,9 +18,10 @@ ROOT = Path(__file__).resolve().parent.parent
 def main() -> None:
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
     # Closing the terminal or a plain kill would end Python before the folder is deleted; exit normally instead.
-    for name in ("SIGTERM", "SIGHUP"):
-        if hasattr(signal, name):  # no SIGHUP on Windows
-            signal.signal(getattr(signal, name), lambda *_: sys.exit(0))
+    # A closed terminal is passed on as a plain kill, which the running server answers by stopping in good order.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    if hasattr(signal, "SIGHUP"):  # not on Windows
+        signal.signal(signal.SIGHUP, lambda *_: signal.raise_signal(signal.SIGTERM))
     with tempfile.TemporaryDirectory(prefix="ela-demo-") as folder:
         rulebooks = Path(folder) / "rulebooks"
         rulebooks.mkdir()

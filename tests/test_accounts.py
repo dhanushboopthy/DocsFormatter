@@ -2,7 +2,9 @@
 
 import shutil
 import sqlite3
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -192,7 +194,121 @@ def test_passwords_and_session_tokens_are_not_stored():
     assert (settings.jobs_dir.parent / "app.db").stat().st_mode & 0o077 == 0  # readable by the app's user only
 
 
+# ---- strangers cannot stop the app -------------------------------------------------------------------
+
+@pytest.mark.parametrize("path", ["/api/sign-in", "/api/password", "/api/jobs/x/chat"])
+def test_only_uploads_may_be_large(path):
+    r = visitor().post(path, json={"email": "x" * 100_000, "password": "x"})
+    assert r.status_code == 413  # refused before it is read, so it cannot keep the server busy
+
+
+@pytest.fixture
+def strangers(monkeypatch):
+    """Call it with a number of strangers whose sign-ins hang in the password check until the test ends,
+    or until .set() is called on the event it returns."""
+    release, real, arrived = threading.Event(), accounts._hash, threading.Semaphore(0)
+
+    def slow(password, salt):
+        if password == "stranger":
+            arrived.release()
+            release.wait(20)
+        return real(password, salt)
+
+    monkeypatch.setattr(accounts, "_hash", slow)
+    with ThreadPoolExecutor(32) as pool:
+        def arrive(count):
+            answers = [pool.submit(sign_in, visitor(), f"x{i}@example.com", "stranger") for i in range(count)]
+            for _ in range(min(count, 2)):  # two passwords are checked at a time
+                assert arrived.acquire(timeout=10)
+            deadline = time.time() + 10
+            while accounts.waiting() < count and time.time() < deadline:
+                time.sleep(0.01)
+            assert accounts.waiting() == count
+            return release, answers
+
+        yield arrive
+        release.set()
+
+
+def test_strangers_do_not_keep_people_from_signing_in(strangers):
+    person()
+    release, answers = strangers(20)
+    with ThreadPoolExecutor(1) as pool:
+        dana = pool.submit(sign_in, visitor(), "dana@example.com")
+        time.sleep(0.3)
+        assert not dana.done()  # in line, not turned away
+        release.set()
+        assert dana.result(timeout=10).status_code == 200
+    assert {a.result().status_code for a in answers} == {401}
+
+
+def test_people_already_signed_in_do_not_notice_the_line(strangers):
+    boss, new, temporary = person("boss@example.com", "Boss", is_admin=True), visitor(), accounts.add("n@example.com", "New")
+    sign_in(new, "n@example.com", temporary)
+    strangers(20)
+    start = time.time()
+    assert boss.get("/api/packets").status_code == 200 and visitor().get("/static/api.js").status_code == 200
+    assert boss.post("/api/admin/people", json={"email": "lee@example.com", "name": "Lee"}).status_code == 200
+    assert new.post("/api/password", json={"current": temporary, "new": PASSWORD}).status_code == 200
+    assert time.time() - start < 5
+
+
+def test_a_very_long_line_is_closed(strangers, monkeypatch):
+    monkeypatch.setattr(accounts, "MAX_WAITING", 5)
+    strangers(5)
+    r = sign_in(visitor(), "dana@example.com")
+    assert r.status_code == 503 and "try again" in r.json()["detail"]
+
+
+def test_being_turned_away_does_not_count_as_a_wrong_try(monkeypatch):
+    person()
+    with monkeypatch.context() as full:
+        full.setattr(accounts, "MAX_WAITING", 0)
+        for _ in range(accounts.MAX_ATTEMPTS + 1):
+            assert sign_in(visitor(), "dana@example.com").status_code == 503
+    assert sign_in(visitor(), "dana@example.com").status_code == 200
+
+
+def test_the_old_password_cannot_slip_in_while_it_is_being_changed(monkeypatch):
+    person()
+    real, holding = accounts._matches, threading.Event()
+
+    def change_meanwhile():
+        with connect() as db:
+            db.execute("UPDATE users SET password = 'changed'")
+            db.execute("DELETE FROM sessions")
+            holding.set()
+            time.sleep(0.4)  # not committed yet: other connections still see the old password
+
+    changing = threading.Thread(target=change_meanwhile)
+
+    def matches(password, stored):
+        right = real(password, stored)
+        changing.start()
+        assert holding.wait(5)
+        return right
+
+    monkeypatch.setattr(accounts, "_matches", matches)
+    assert accounts.sign_in("dana@example.com", PASSWORD) is None
+    changing.join()
+    with connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
+
+
 # ---- whose packet is it ------------------------------------------------------------------------------
+
+def test_suggestions_do_not_reveal_what_others_convert(old_sample, skin_path, monkeypatch):
+    monkeypatch.setattr(settings, "skin_path", skin_path)
+    dana, lee = person(), person("lee@example.com", "Lee")
+    r = dana.post("/api/jobs", files={"file": ("Secret plan.docx", old_sample.read_bytes())},
+                  data={"level": "D", "subject": "Private Topic", "week": "7"})
+    assert r.json()["state"] == "OUTPUT_VALIDATED"
+    ask = {"name": "Secret plan.docx"}
+    assert dana.get("/api/weeks/next", params=ask).json() == {"week": 8}
+    assert lee.get("/api/weeks/next", params=ask).json() == {"week": 1}
+    assert "Private Topic" in dana.get("/api/options").json()["subjects"]
+    assert "Private Topic" not in lee.get("/api/options").json()["subjects"]
+
 
 def test_another_persons_packet_looks_like_one_that_does_not_exist(old_sample, skin_path, monkeypatch):
     monkeypatch.setattr(settings, "skin_path", skin_path)
@@ -296,6 +412,18 @@ def test_an_admin_cannot_lock_themselves_out():
     assert admin.post(me, json={"disabled": True}).status_code == 409
     assert admin.post(f"{me}/reset").status_code == 409
     assert admin.post("/api/admin/people/999", json={"disabled": True}).status_code == 404
+
+
+def test_the_last_admin_cannot_be_disabled_and_the_command_line_brings_one_back():
+    person("boss@example.com", "Boss", is_admin=True)
+    person("lee@example.com", "Lee")
+    boss = user_id("boss@example.com")
+    with pytest.raises(ValueError, match="only admin"):  # as when two admins disable each other at once
+        accounts.set_disabled(boss, True)
+    person("second@example.com", "Second", is_admin=True)
+    accounts.set_disabled(boss, True)
+    accounts.main(["reset", "boss@example.com"])
+    assert not next(p for p in accounts.people() if p["id"] == boss)["disabled"]
 
 
 def test_a_layout_can_be_switched_off_and_on(old_sample, skin_path, monkeypatch):
