@@ -267,5 +267,7 @@ def test_libreoffice_shows_the_links_and_notes(packet, convert, tmp_path):  # no
         "word/endnotes.xml": part(note(1, t("Behind the text"), kind="endnote"), kind="endnote")}))
     subprocess.run(["soffice", "--headless", f"-env:UserInstallation=file://{tmp_path / 'profile'}", "--convert-to", "html",
                     "--outdir", str(tmp_path), str(job.result_file("docx"))], check=True, timeout=120, capture_output=True)
-    shown = (tmp_path / f"{job.result_file('docx').stem}.html").read_text(errors="replace")
-    assert "https://example.com/words?a=1" in shown and "Below the page" in shown and "Behind the text" in shown
+    html = (tmp_path / f"{job.result_file('docx').stem}.html").read_text(errors="replace")
+    shown = " ".join(html.split("<body", 1)[-1].split())  # LibreOffice breaks long lines anywhere between two words
+    missing = [x for x in ("https://example.com/words?a=1", "Below the page", "Behind the text") if x not in shown]
+    assert not missing, shown[-3000:]
