@@ -1,0 +1,17 @@
+# For an nginx that already runs on the server: docs/SERVER.md, "Beside other apps". A file of its own, so that
+# the other sites are not touched. certbot adds HTTPS to it.
+server {
+	listen 80;
+	listen [::]:80;
+	server_name packets.example.com;
+
+	client_max_body_size 32m;
+
+	location / {
+		proxy_pass http://127.0.0.1:8099;
+		proxy_set_header Host $host;
+		proxy_set_header X-Forwarded-Proto $scheme;
+		# Not $proxy_add_x_forwarded_for: that also passes on what a visitor made up, and the app would believe it.
+		proxy_set_header X-Forwarded-For $remote_addr;
+	}
+}
