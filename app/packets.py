@@ -32,12 +32,19 @@ def record(job: Job) -> None:
                     time.time(), job.batch))
 
 
-def _entry(row: sqlite3.Row) -> dict:
-    """One line of a list. Reading it does not count as using the packet."""
+def forget(job_id: str) -> None:
+    """For an upload that was not kept: its person never heard of it."""
+    with connect() as db:
+        db.execute("DELETE FROM packets WHERE job_id = ?", (job_id,))
+
+
+def _entry(row: sqlite3.Row, families: dict[str, list[Job]]) -> dict:
+    """One line of a list. Reading it does not count as using the packet. `families` keeps the packets of
+    each batch once they are read, for the next lines."""
     entry = {
         "id": row["job_id"], "file_name": row["file_name"], "level": row["level"], "subject": row["subject"],
         "week": row["week"], "created_at": row["created_at"], "batch": row["batch"],
-        "available": True, "working": None, "problem": None, "can_retry": False,
+        "available": True, "working": None, "problem": None, "can_retry": False, "holds": 0,
     }
     try:
         job = worker.load(row["job_id"])
@@ -45,8 +52,18 @@ def _entry(row: sqlite3.Row) -> dict:
         return {**entry, "available": False, "status": "Files deleted"}
     if job.working:
         return {**entry, "working": job.working, "status": _WORKING[job.working]}
-    if job.state is State.LAYOUT_WAITING and (first := batches.leader(job)):
+    waits, to_save = job.state is State.LAYOUT_WAITING, batches.has_layout_to_save(job)
+    others = []
+    if job.batch and (waits or to_save):
+        if job.batch not in families:
+            families[job.batch] = [job, *batches.siblings(job)]
+        others = [o for o in families[job.batch] if o.id != job.id]
+    if waits and (first := batches.leader(job, others)):
         return {**entry, "status": "Waiting for review", "problem": f"Same new layout as {first.file_name or 'another packet'}."}
+    holds = sum(o.state is State.LAYOUT_WAITING and o.layout == job.layout for o in others) if to_save else 0
+    if holds:
+        waiting = "the packet that waits for it" if holds == 1 else f"the {holds} packets that wait for it"
+        return {**entry, "status": "Ready", "holds": holds, "problem": f"Save its layout to convert {waiting}."}
     status = _STATUS.get(job.state, "Not finished")
     return {
         **entry, "status": status, "can_retry": status == "Not finished",
@@ -54,12 +71,17 @@ def _entry(row: sqlite3.Row) -> dict:
     }
 
 
+def _entries(rows: list[sqlite3.Row]) -> list[dict]:
+    families: dict[str, list[Job]] = {}
+    return [_entry(row, families) for row in rows]
+
+
 def recent(user_id: int | None) -> list[dict]:
     """The person's latest packets, newest first."""
     with connect() as db:
         rows = db.execute("SELECT * FROM packets WHERE user_id IS ? ORDER BY created_at DESC LIMIT ?",
                           (user_id, SHOWN)).fetchall()
-    return [_entry(row) for row in rows]
+    return _entries(rows)
 
 
 def in_batch(batch: str, user_id: int | None) -> list[dict]:
@@ -67,7 +89,7 @@ def in_batch(batch: str, user_id: int | None) -> list[dict]:
     with connect() as db:
         rows = db.execute("SELECT * FROM packets WHERE batch = ? AND user_id IS ? ORDER BY created_at",
                           (batch, user_id)).fetchall()
-    return [_entry(row) for row in rows]
+    return _entries(rows)
 
 
 def purge(days: float) -> None:

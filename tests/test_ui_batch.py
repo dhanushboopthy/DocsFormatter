@@ -67,7 +67,8 @@ def test_a_batch_from_upload_to_zip(page, files):
     expect(line(page, "known.docx")).to_contain_text("Level C. Week 5")
     expect(line(page, "broken.docx")).to_contain_text("not a valid Word file")
     expect(line(page, "broken.docx")).to_contain_text("Not accepted")
-    expect(page.locator("#batch-summary")).to_have_text("1 ready, 1 to review, 1 waiting for that review, 1 not converted.")
+    expect(page.locator("#batch-summary")).to_have_text(
+        "1 ready, 1 to review, 1 waiting for a layout to be saved, 1 not converted.")
     expect(page.locator("#batch-list li").nth(2)).to_contain_text("broken.docx")  # in the order chosen
 
     page.locator("#batch-list button", has_text="Review").click()
@@ -95,6 +96,170 @@ def test_a_refresh_returns_to_the_batch(page, files, held):  # noqa: F811
     held.set()
     expect(line(page, "known.docx")).to_contain_text("Ready")
     expect(page.locator("#batch-title")).to_have_text("2 packets")
+
+
+def test_a_packet_left_behind_does_not_take_over_the_screen(page, files, held):  # noqa: F811
+    choose(page, files("a", "b"))
+    page.click(CONVERT)
+    page.locator("#batch-list button", has_text="Review").click()
+    page.click("#approve-preview")
+    expect(page.locator("#upload-status")).to_contain_text("Converting")
+    page.click("#batch-back a")
+    expect(page.locator("#batch-list li")).to_have_count(2)
+    held.set()
+    expect(page.locator("#batch-summary")).to_have_text("1 ready, 1 waiting for a layout to be saved.")
+    page.wait_for_timeout(2500)  # longer than the old page took to come back
+    expect(page.locator("#step-batch")).to_be_visible()
+    expect(page.locator("#step-output")).to_be_hidden()
+    assert page.evaluate("location.hash").startswith("#batch-")
+    expect(page.locator("#start-over")).to_be_enabled()
+
+    first = page.locator("#batch-list li").nth(0)
+    expect(first).to_contain_text("Save its layout to convert the packet that waits for it")
+    first.get_by_role("button", name="Review").click()
+    expect(page.locator("#save-layout")).to_contain_text("waiting for this layout")
+
+
+def test_a_short_connection_drop_loses_no_files(page, files):
+    import time
+
+    start = []
+
+    def drop(route):
+        start.append(time.time())
+        if time.time() - start[0] < 1.2:
+            route.abort()
+        else:
+            route.continue_()
+
+    page.route("**/api/jobs", drop)
+    choose(page, files("known", "a", "b"))
+    page.click(CONVERT)
+    expect(page.locator("#batch-summary")).to_have_text(
+        "1 ready, 1 to review, 1 waiting for a layout to be saved.", timeout=15000)
+
+
+def test_an_upload_that_arrived_although_the_answer_was_lost_is_not_sent_twice(page, files):
+    lost = []
+
+    def lose_first_answer(route):
+        if not lost:
+            lost.append(1)
+            route.fetch()
+            route.abort()
+        else:
+            route.continue_()
+
+    page.route("**/api/jobs", lose_first_answer)
+    choose(page, files("known", "a"))
+    page.click(CONVERT)
+    expect(page.locator("#batch-summary")).to_have_text("1 ready, 1 to review.", timeout=15000)
+    page.reload()
+    expect(page.locator("#batch-list li")).to_have_count(2)
+
+
+def test_trying_again_by_hand_does_not_send_a_file_twice(page, files):
+    lost = []
+
+    def lose_answers(route):
+        if not lost:
+            route.fetch()  # it arrives, but nobody hears about it
+        lost.append(1)
+        route.abort()
+
+    page.clock.install()
+    page.route("**/api/jobs", lose_answers)
+    page.route("**/api/batches/*", lambda route: route.abort())
+    choose(page, files("known", "a"))
+    page.click(CONVERT)
+    for _ in range(12):
+        page.clock.run_for(3000)
+        page.wait_for_timeout(30)
+    page.unroute("**/api/batches/*")
+    page.unroute("**/api/jobs")
+    page.clock.resume()
+    expect(page.locator("#batch-list li", has_text="Not uploaded")).to_have_count(2, timeout=15000)
+    for _ in range(2):
+        page.get_by_role("button", name="Try again").first.click()
+    expect(page.locator("#batch-summary")).to_have_text("1 ready, 1 to review.", timeout=15000)
+    page.reload()
+    expect(page.locator("#batch-list li")).to_have_count(2)
+
+
+def test_a_late_answer_to_try_again_does_not_bring_the_batch_back(page, files, monkeypatch):
+    from app.ai_client import AiError
+
+    def down(meta):
+        raise AiError("The AI service is busy.")
+
+    monkeypatch.setattr("app.pipeline.draft_rulebook", down)
+    choose(page, files("known", "a"))
+    page.click(CONVERT)
+    expect(line(page, "a.docx")).to_contain_text("The AI service is busy.")
+    waiting = []
+    page.route("**/retry", lambda route: waiting.append(route))
+    line(page, "a.docx").get_by_role("button", name="Try again").click()
+    page.click("#start-over")
+    page.wait_for_timeout(100)
+    waiting[0].continue_()
+    page.wait_for_timeout(1000)
+    expect(page.locator("#step-upload")).to_be_visible()
+    expect(page.locator("#step-batch")).to_be_hidden()
+
+
+def test_my_packets_says_which_packet_others_wait_for(page, files):
+    choose(page, files("a", "b"))
+    page.click(CONVERT)
+    page.locator("#batch-list button", has_text="Review").click()
+    page.click("#approve-preview")
+    expect(page.locator("#step-output")).to_be_visible()
+    page.click("#start-over")
+    expect(page.locator("#packet-list")).to_contain_text("Save its layout to convert the packet that waits for it")
+
+
+def test_leaving_is_warned_about_while_any_batch_is_uploading(page, files):
+    waiting = []
+    page.route("**/api/jobs", lambda route: waiting.append(route) if len(waiting) < 2 else route.continue_())
+    choose(page, files("a", "b", "known"))
+    page.click(CONVERT)  # two uploads hang, one is still to come
+    expect(page.locator("#batch-title")).to_have_text("Converting 3 packets")
+    page.click("#start-over")
+    choose(page, files("known", "a"))
+    page.click(CONVERT)
+    expect(page.locator("#batch-list li")).to_have_count(2)
+    expect(line(page, "known.docx")).to_contain_text("Ready")
+    leave = "window.dispatchEvent(new Event('beforeunload', { cancelable: true }))"
+    assert page.evaluate(leave) is False  # held back: the first batch is not finished
+    for route in waiting:
+        route.continue_()
+    page.wait_for_function(leave, timeout=10000)
+
+
+def test_an_unreachable_server_is_said_and_followed_again(page, files):
+    choose(page, files("known", "a"))
+    page.click(CONVERT)
+    expect(line(page, "known.docx")).to_contain_text("Ready")
+    page.route("**/api/batches/*", lambda route: route.abort())
+    page.reload()
+    expect(page.locator("#upload-status")).to_contain_text("Trying again")
+    page.unroute("**/api/batches/*")
+    expect(line(page, "known.docx")).to_contain_text("Ready")
+    expect(page.locator("#upload-status")).to_be_empty()
+
+
+def test_a_slow_list_does_not_end_the_following_too_early(page, files):
+    import time
+
+    def slow(route):
+        answer = route.fetch()
+        time.sleep(0.5)
+        route.fulfill(response=answer)
+
+    page.route("**/api/batches/*", slow)
+    choose(page, files("a", "b", "known"))
+    page.click(CONVERT)
+    expect(page.locator("#batch-summary")).to_have_text(
+        "1 ready, 1 to review, 1 waiting for a layout to be saved.", timeout=15000)
 
 
 def test_files_that_are_not_word_are_left_out_and_too_many_refused(page, files, tmp_path):

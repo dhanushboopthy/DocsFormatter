@@ -112,6 +112,9 @@ async function render(next) {
   }
   closeBatch();
   show("batch-back", Boolean(job.batch));
+  $("save-layout-why").textContent = job.batch
+    ? "Packets uploaded together with this one may be waiting for this layout. Save it to convert them."
+    : "Save it and packets built the same way will convert without a review.";
   $("batch-back").firstElementChild.href = `#batch-${job.batch}`;
   const pending = job.state === "PREVIEW_PENDING";
   const output = OUTPUT_STATES.includes(job.state);
@@ -149,9 +152,9 @@ const statusError = (message) => setStatus(message, true);
 
 // The server answers at once and works on the packet in line. Ask again until it is done; its id is in the
 // address from the start, so a refresh meanwhile comes back here.
-async function whenDone(next) {
+async function whenDone(next, onScreen) {
   let current = next;
-  for (let failures = 0, wait = 300; current.working; wait = Math.min(wait * 1.5, 1500)) {
+  for (let failures = 0, wait = 300; current.working && onScreen(); wait = Math.min(wait * 1.5, 1500)) {
     history.replaceState(null, "", `#${current.id}`);
     // Only after a while: a free place is usually found at once.
     if (current.working === "waiting" && wait > 600) setStatus("Waiting for other packets to finish first.");
@@ -168,16 +171,25 @@ async function whenDone(next) {
   return current;
 }
 
+// What is on screen, as a number: every action, packet or batch that is opened gets the next one. An answer
+// for something the user has left meanwhile is dropped; the server finishes that work all the same.
+let view = 0;
+
 async function run(action, onError = statusError) {
+  view += 1;
+  const mine = view;
+  const onScreen = () => view === mine;
   busy(true);
   try {
-    await render(await whenDone(await action()));
+    const next = await whenDone(await action(), onScreen);
+    if (!onScreen()) return false;
+    await render(next);
     return true;
   } catch (err) {
-    onError(err.message, err.status);
+    if (onScreen()) onError(err.message, err.status);
     return false;
   } finally {
-    busy(false);
+    if (onScreen()) busy(false);
   }
 }
 
@@ -221,6 +233,7 @@ form.addEventListener("submit", async (e) => {
 });
 
 $("start-over").addEventListener("click", () => {
+  view += 1;
   job = null;
   justSaved = false;
   closeBatch();
@@ -405,6 +418,8 @@ setTools({
   download: (id) => openFile(id, "docx"),
   status: setStatus,
   enter() {
+    view += 1;
+    busy(false);  // an action of the packet just left may have switched the buttons off
     job = null;
     justSaved = false;
     ["step-upload", "step-preview", "step-output", "step-chat", "retry", "batch-back"].forEach((id) => show(id, false));
@@ -449,7 +464,7 @@ function packetItem(p) {
   const details = document.createElement("span");
   const when = new Date(p.created_at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
   details.className = "packet-details";
-  details.textContent = `Level ${p.level}, ${p.subject}, Week ${p.week}. ${when}`;
+  details.textContent = [`Level ${p.level}, ${p.subject}, Week ${p.week}`, when, p.problem].filter(Boolean).join(". ");
   const status = document.createElement("span");
   status.className = "packet-status";
   status.textContent = p.status;

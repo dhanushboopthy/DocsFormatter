@@ -158,6 +158,67 @@ def test_a_crash_puts_the_packet_back_with_its_earlier_result(client, monkeypatc
     assert again["notice"] is None and again["state"] == "OUTPUT_VALIDATED" and len(again["chat"]) == 2
 
 
+def test_a_crash_after_the_new_file_was_made_keeps_the_earlier_one(client, monkeypatch):
+    job_id = upload(client)["id"]
+    done(client, job_id)
+    client.post(f"/api/jobs/{job_id}/preview/approve")
+    before = done(client, job_id)
+    file_before = client.get(before["downloads"]["docx"]).content
+
+    def crash(*_args):
+        raise RuntimeError("boom")
+
+    with monkeypatch.context() as broken:
+        broken.setattr("app.pipeline.subjects.record", crash)  # the last step of a conversion
+        client.post(f"/api/jobs/{job_id}/chat", json={"message": "use 3 columns"})
+        after = done(client, job_id)
+    assert after["notice"] == worker.CRASHED and after["rulebook"]["version"] == 1
+    assert client.get(after["downloads"]["docx"]).content == file_before
+
+    client.post(f"/api/jobs/{job_id}/chat", json={"message": "use 3 columns"})
+    again = done(client, job_id)
+    assert client.get(again["downloads"]["docx"]).content != file_before
+    until(lambda: len(list((settings.jobs_dir / job_id).glob("*.docx"))) == 2)  # the upload and one result
+
+
+def test_a_suggestion_that_cannot_be_saved_does_not_fail_the_conversion(client, monkeypatch):
+    def disk_full(*_args):
+        raise OSError("no space left")
+
+    monkeypatch.setattr("app.pipeline.weeks.record", disk_full)
+    job_id = upload(client)["id"]
+    done(client, job_id)
+    client.post(f"/api/jobs/{job_id}/preview/approve")
+    assert done(client, job_id)["state"] == "OUTPUT_VALIDATED"
+
+
+def test_people_take_turns_and_a_batch_lets_single_packets_pass(monkeypatch):
+    order, go = [], threading.Event()
+    monkeypatch.setattr(settings, "workers", 1)
+    monkeypatch.setattr(pipeline, "process", lambda job: (go.wait(10), order.append(job.file_name)))
+    from app.jobs import create_job, save_job
+
+    def add(name, owner, later):
+        job = create_job(settings.jobs_dir)
+        job.file_name, job.owner, job.state = name, owner, State.VALIDATED
+        save_job(job)
+        worker.submit(job.id, pipeline.check_process, lambda j: pipeline.process(j), later=later)
+        return job.id
+
+    settings.jobs_dir.mkdir(parents=True, exist_ok=True)
+    worker.start()
+    try:
+        ids = [add("dana batch 1", 1, True)]
+        until(lambda: worker.status(ids[0]) == "working")
+        ids += [add(f"dana batch {n}", 1, True) for n in (2, 3, 4)]
+        ids += [add("lee batch 1", 2, True), add("lee batch 2", 2, True), add("dana single", 1, False)]
+        go.set()
+        until(lambda: not any(worker.status(i) for i in ids))
+    finally:
+        worker.stop()
+    assert order == ["dana batch 1", "lee batch 1", "dana single", "lee batch 2", "dana batch 2", "dana batch 3", "dana batch 4"]
+
+
 def test_a_restart_puts_unfinished_packets_back_and_try_again_works(monkeypatch):
     stuck = threading.Event()
     real = pipeline.build_fingerprint

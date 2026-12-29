@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 
 from app.config import settings
 from app.docx_parts import DocxError, open_package
-from app.jobs import create_job, purge_old
+from app.jobs import create_job, load_job, purge_old
 from app.validate_in import validate_input
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -267,7 +267,7 @@ def test_the_word_file_downloads_with_a_useful_name(client, old_sample, skin_pat
     disposition = r.headers["content-disposition"]
     assert disposition.startswith("attachment") and "Prefixes%20-%20Level%20D%20-%20Week%203.docx" in disposition
 
-    (settings.jobs_dir / body["id"] / "output.pdf").write_bytes(b"%PDF-1.4")
+    load_job(settings.jobs_dir, body["id"]).result_file("pdf").write_bytes(b"%PDF-1.4")
     pdf = client.get(f"/api/jobs/{body['id']}/output.pdf")
     assert pdf.headers["content-disposition"].startswith("inline")  # opens in the browser
 

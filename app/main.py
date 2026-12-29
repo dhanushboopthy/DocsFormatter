@@ -118,8 +118,8 @@ def _job_response(job: Job) -> dict:
         "batch": job.batch,
         "details": {k: job.form.get(k) for k in ("level", "subject", "week")},
         "downloads": {
-            "docx": f"{base}/output.docx" if servable and (job.dir / "output.docx").exists() else None,
-            "pdf": f"{base}/output.pdf" if servable and (job.dir / "output.pdf").exists() else None,
+            kind: f"{base}/output.{kind}" if servable and job.result_file(kind).exists() else None
+            for kind in ("docx", "pdf")
         },
     }
 
@@ -220,12 +220,13 @@ def create_job_route(
             shutil.copyfileobj(file.file, out)
         pipeline.accept(job, input_path)
         packets.record(job)
-        job = worker.submit(job.id, pipeline.check_process, pipeline.process)
+        job = worker.submit(job.id, pipeline.check_process, pipeline.process, later=batch is not None)
     except pipeline.InvalidUpload as e:
         delete_job(job)  # a rejected upload is not kept
         raise HTTPException(status_code=400, detail=e.errors)
     except Exception:
         delete_job(job)  # nor is one that could not be saved or checked: the user never learns its id
+        packets.forget(job.id)
         raise
     return _job_response(job)
 
@@ -285,7 +286,7 @@ def _go_on(job_id: str) -> None:
     If it is still busy after that, its line in the batch offers "Try again"."""
     for _ in range(20):
         try:
-            worker.submit(job_id, pipeline.check_process, pipeline.process)
+            worker.submit(job_id, pipeline.check_process, pipeline.process, later=True)
             return
         except pipeline.StateError:
             time.sleep(0.05)
@@ -322,20 +323,20 @@ def download_batch(batch: str, request: Request) -> StreamingResponse:
             while name.lower() in names:  # Windows and macOS do not tell upper from lower case
                 name, n = _result_name(job, f" ({n}).docx"), n + 1
             names.add(name.lower())
-            z.write(job.dir / "output.docx", name)
+            z.write(job.result_file("docx"), name)
     size = f.tell()
     f.seek(0)
     return StreamingResponse(iter(lambda: f.read(64 * 1024), b""), media_type="application/zip", headers={
         "Content-Disposition": 'attachment; filename="Packets.zip"', "Content-Length": str(size)})
 
 
-def _download(job: Job, filename: str, media_type: str) -> FileResponse:
+def _download(job: Job, kind: str, media_type: str) -> FileResponse:
     if job.state not in SERVABLE:
         raise HTTPException(status_code=409, detail="the output is not available for this job")
-    path = job.dir / filename
+    path = job.result_file(kind)
     if not path.exists():
-        raise HTTPException(status_code=404, detail=f"{filename} was not produced for this job")
-    if filename.endswith(".docx") and job.state is State.OUTPUT_VALIDATED and not (job.working or worker.status(job.id)):
+        raise HTTPException(status_code=404, detail=f"output.{kind} was not produced for this job")
+    if kind == "docx" and job.state is State.OUTPUT_VALIDATED and not (job.working or worker.status(job.id)):
         job.state = State.DELIVERED
         save_job(job)
     # The PDF opens in the browser; the Word file downloads. Results can change after feedback, so no caching.
@@ -354,12 +355,12 @@ def _result_name(job: Job, suffix: str) -> str:
 
 @app.get("/api/jobs/{job_id}/output.docx")
 def download_docx(job: OwnJob) -> FileResponse:
-    return _download(job,"output.docx", DOCX)
+    return _download(job, "docx", DOCX)
 
 
 @app.get("/api/jobs/{job_id}/output.pdf")
 def download_pdf(job: OwnJob) -> FileResponse:
-    return _download(job,"output.pdf", "application/pdf")
+    return _download(job, "pdf", "application/pdf")
 
 
 @app.get("/")

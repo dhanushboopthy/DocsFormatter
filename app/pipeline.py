@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import uuid
 from pathlib import Path
 
 from app import batches, subjects, weeks
@@ -79,9 +80,8 @@ def _form_values(job: Job) -> FormValues:
 
 def _convert(job: Job, rulebook: dict) -> None:
     """Transform the saved upload with `rulebook`, validate the result, set the job state."""
-    # Made beside the files of an earlier version, which are only replaced once this one has passed.
+    # Made beside the files of an earlier version, which stay until the whole action has succeeded (see tidy).
     input_path, output = _input_path(job), job.dir / "new.docx"
-    final, final_pdf = job.dir / "output.docx", job.dir / "output.pdf"
     try:
         result = transform(input_path, rulebook, _form_values(job), settings.skin_path, output)
         _set(job, State.TRANSFORMED)
@@ -91,8 +91,7 @@ def _convert(job: Job, rulebook: dict) -> None:
         )
     except Exception:  # a crash becomes a failed job with a message, not a server error
         log.exception("conversion failed for job %s", job.id)
-        for f in (output, final, final_pdf):
-            f.unlink(missing_ok=True)
+        job.result = None
         job.messages.append("Something went wrong while converting this packet, so there is no result to download. "
                             "Your original file is not changed.")
         _set(job, State.FAILED)
@@ -100,20 +99,31 @@ def _convert(job: Job, rulebook: dict) -> None:
 
     job.report = _report_dict(out_report)
     if out_report.ok:
-        final_pdf.unlink(missing_ok=True)
-        os.replace(output, final)
+        job.result = f"result-{uuid.uuid4().hex}"
+        os.replace(output, job.result_file("docx"))
         pdf = job.dir / "work" / "new" / "new.pdf"
         if pdf.exists():
-            os.replace(pdf, final_pdf)
+            os.replace(pdf, job.result_file("pdf"))
         _set(job, State.OUTPUT_VALIDATED)
-        if job.file_name:
-            weeks.record(job.file_name, job.form["week"], job.owner)
-        subjects.record(job.form["subject"], job.owner)
+        try:
+            if job.file_name:
+                weeks.record(job.file_name, job.form["week"], job.owner)
+            subjects.record(job.form["subject"], job.owner)
+        except OSError:  # only suggestions: the packet itself is fine
+            log.exception("could not save the suggestions from job %s", job.id)
     else:
-        for f in (output, final, final_pdf):  # a failing output is never offered, nor the version before it
-            f.unlink(missing_ok=True)
+        job.result = None  # a failing output is never offered, nor the version before it
         job.messages += out_report.errors
         _set(job, State.FAILED)
+
+
+def tidy(job: Job) -> None:
+    """Delete result files that do not belong to the job as it is saved: earlier, failed or unfinished ones."""
+    keep = {job.result_file(kind) for kind in ("docx", "pdf")} if job.state in SERVABLE else set()
+    for pattern in ("result-*", "output.*", "new.docx"):
+        for f in job.dir.glob(pattern):
+            if f not in keep:
+                f.unlink(missing_ok=True)
 
 
 def _draft(job: Job) -> None:

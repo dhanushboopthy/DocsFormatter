@@ -116,8 +116,8 @@ def convert(packet: Path, name: str, out: Path, first_use: dict[str, str]) -> di
     target = (out / name).with_suffix("")
     target.parent.mkdir(parents=True, exist_ok=True)
     for kind in ("docx", "pdf"):
-        if (job.dir / f"output.{kind}").exists():
-            shutil.copyfile(job.dir / f"output.{kind}", f"{target} - converted.{kind}")
+        if job.result_file(kind).exists():
+            shutil.copyfile(job.result_file(kind), f"{target} - converted.{kind}")
     return {**row, "Result": "Passed", "Notes": " ".join(report["warnings"])}
 
 

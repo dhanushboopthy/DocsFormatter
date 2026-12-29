@@ -37,11 +37,17 @@ def siblings(job: Job) -> list[Job]:
     return found
 
 
-def leader(job: Job) -> Job | None:
-    """The packet whose review this one can wait for: same new layout, still on its way to being saved."""
+def leader(job: Job, others: list[Job] | None = None) -> Job | None:
+    """The packet whose review this one can wait for: same new layout, still on its way to being saved.
+    `others` are the job's siblings, for a caller that has read them already."""
     def leads(other: Job) -> bool:
-        reviewing = other.state in (State.OUTPUT_VALIDATED, State.DELIVERED) and other.rulebook_status == "draft"
         plan_failed = other.state is State.FINGERPRINTED and bool(other.messages)  # it offers "Try again"
-        return other.state in _LEADING or reviewing or plan_failed
+        return other.state in _LEADING or has_layout_to_save(other) or plan_failed
 
-    return next((o for o in siblings(job) if o.layout == job.layout and leads(o)), None) if job.layout else None
+    if not job.layout:
+        return None
+    return next((o for o in (siblings(job) if others is None else others) if o.layout == job.layout and leads(o)), None)
+
+
+def has_layout_to_save(job: Job) -> bool:
+    return job.state in (State.OUTPUT_VALIDATED, State.DELIVERED) and job.rulebook_status == "draft"

@@ -85,6 +85,30 @@ def test_one_review_covers_every_packet_with_the_same_new_layout(client, old_sam
     assert set(statuses(client).values()) == {"Ready"} and len(plans) == 1
 
 
+def test_a_packet_others_wait_for_says_so_until_its_layout_is_saved(client):
+    first = add(client, SECOND, "a.docx").json()
+    add(client, SECOND, "b.docx")
+    add(client, SECOND, "c.docx")
+    client.post(f"/api/jobs/{first['id']}/preview/approve")
+    line = lines(client)["a.docx"]
+    assert (line["status"], line["holds"]) == ("Ready", 2) and "Save its layout" in line["problem"]
+    client.post(f"/api/jobs/{first['id']}/output/approve")
+    assert all(p["holds"] == 0 and p["problem"] is None for p in lines(client).values())
+
+
+def test_looking_at_a_batch_reads_each_packet_once(client, monkeypatch):
+    for n in range(6):
+        add(client, SECOND, f"{n}.docx")
+    from app import batches
+
+    reads = []
+    for module in (batches, worker):
+        real = module.load_job
+        monkeypatch.setattr(module, "load_job", lambda *a, real=real: reads.append(1) or real(*a))
+    lines(client)
+    assert len(reads) <= 12  # once for the line itself, once for the family
+
+
 def test_packets_outside_the_batch_do_not_wait(client, plans):
     add(client, SECOND, "a.docx")
     assert add(client, SECOND, "b.docx", batch="cd" * 16).json()["state"] == "PREVIEW_PENDING"
@@ -116,6 +140,18 @@ def test_others_wait_while_the_ai_is_down_and_go_on_later(client, monkeypatch):
     client.post(f"/api/jobs/{first['id']}/retry")
     save_layout(client, first["id"])
     assert set(statuses(client).values()) == {"Ready"}
+
+
+def test_an_upload_that_failed_on_the_server_leaves_no_line_behind(client, old_sample, monkeypatch):
+    def disk_full(*_args, **_kwargs):
+        raise OSError("no space left")
+
+    add(client, old_sample, "a.docx")
+    with monkeypatch.context() as full:
+        full.setattr("app.main.worker.submit", disk_full)
+        with pytest.raises(OSError):  # the test client re-raises what the server answers with a 500
+            add(client, old_sample, "b.docx")
+    assert set(lines(client)) == {"a.docx"}  # so the page sends it again instead of taking it for done
 
 
 def test_a_bad_file_does_not_stop_the_others(client, old_sample, tmp_path):
