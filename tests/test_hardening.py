@@ -1,4 +1,4 @@
-"""What a shared demo server needs: limits, sign-in, clean-up, safe parsing, friendly downloads."""
+"""What a shared server needs besides accounts (test_accounts.py): limits, clean-up, safe parsing, friendly downloads."""
 
 import os
 import shutil
@@ -32,7 +32,6 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "jobs_dir", tmp_path / "jobs")
     monkeypatch.setattr(settings, "rulebooks_dir", ROOT / "rulebooks")
     monkeypatch.setattr(settings, "check_pages", False)
-    monkeypatch.setattr(settings, "app_users", "")
     return TestClient(app)
 
 
@@ -159,39 +158,6 @@ def test_xml_with_a_doctype_is_refused(make_docx, tmp_path):
     report = validate_input(make_docx(parts={"word/document.xml": body}))
     assert not report.ok
     assert "DOCTYPE" in report.errors[0] and "do-not-leak" not in " ".join(report.errors)
-
-
-# ---- sign-in ---------------------------------------------------------------------------------------
-
-def test_sign_in_is_off_by_default(client):
-    assert client.get("/").status_code == 200
-
-
-def test_with_users_set_everything_but_the_health_check_needs_a_password(client, monkeypatch):
-    monkeypatch.setattr(settings, "app_users", "dana:s3cret:x, lee:other")
-    for path in ("/", "/api/options", "/static/app.js", "/docs"):
-        r = client.get(path)
-        assert r.status_code == 401 and r.headers["www-authenticate"].startswith("Basic"), path
-    assert client.get("/healthz").status_code in (200, 503)
-    assert client.get("/", auth=("dana", "s3cret:x")).status_code == 200  # a password may contain ":"
-    assert client.get("/", auth=("lee", "other")).status_code == 200
-    for wrong in (("dana", "other"), ("nobody", "x"), ("dana", "")):
-        assert client.get("/", auth=wrong).status_code == 401
-    assert client.get("/", headers={"authorization": "Basic %%%"}).status_code == 401
-
-
-def test_an_unusable_user_list_locks_the_door_instead_of_opening_it(client, monkeypatch):
-    monkeypatch.setattr(settings, "app_users", "dana")
-    assert client.get("/", auth=("dana", "")).status_code == 401
-
-
-@pytest.mark.parametrize("quote", ['"', "'"])
-def test_quotes_around_the_user_list_are_ignored(client, monkeypatch, quote):
-    """docker --env-file keeps them; the app's own .env reader does not."""
-    monkeypatch.setattr(settings, "app_users", f"{quote}dana:pw1,lee:pw2{quote}")
-    assert client.get("/", auth=("dana", "pw1")).status_code == 200
-    assert client.get("/", auth=("lee", "pw2")).status_code == 200
-    assert client.get("/").status_code == 401
 
 
 # ---- retention -------------------------------------------------------------------------------------

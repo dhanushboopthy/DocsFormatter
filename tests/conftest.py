@@ -34,6 +34,18 @@ def body_xml(text: str = "Hello") -> str:
     )
 
 
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    """No test touches the real var/ folder. Sign-in is off except in the tests about accounts, and
+    password hashing, slow on purpose, is made quick."""
+    from app import accounts
+    from app.config import settings
+
+    monkeypatch.setattr(accounts, "SCRYPT", {"n": 2, "r": 8, "p": 1})
+    monkeypatch.setattr(settings, "jobs_dir", tmp_path / "var" / "jobs")
+    monkeypatch.setattr(settings, "sign_in", False)
+
+
 @pytest.fixture
 def make_docx(tmp_path):
     """Build a small .docx. `parts` replaces/adds/removes (None) entries by name."""

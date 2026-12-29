@@ -28,6 +28,7 @@ def main() -> None:
         # Set before the app is imported: environment variables win over .env.
         os.environ["RULEBOOKS_DIR"] = str(rulebooks)
         os.environ["JOBS_DIR"] = str(Path(folder) / "data" / "jobs")
+        os.environ["SIGN_IN"] = "0"  # only this computer can reach the demo
         os.chdir(ROOT)
         sys.path.insert(0, str(ROOT))
 

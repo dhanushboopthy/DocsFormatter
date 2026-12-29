@@ -82,5 +82,5 @@ operations (otherwise they are listed as skipped), and whether a chat request su
 - One real sample pair; the roles were tuned on it and on one invented packet.
 - The allowed-edit list is an assumption (three edits); the client has not confirmed it.
 - LibreOffice page counts are approximate; open the output in Word once to confirm it opens there.
-- Demo stage, not full production: sign-in is a simple shared list (`APP_USERS`), not individual accounts, and
-  everyone signed in shares the same saved layouts.
+- The demo runs without sign-in, as only your computer can reach it. A server has individual accounts; everyone
+  shares the saved layouts.

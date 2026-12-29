@@ -1,21 +1,21 @@
-"""Request guards for a shared demo server: optional sign-in, request size limit, response headers.
+"""The check in front of every request: who is it, is it too large, did it come from our own pages.
 
-Sign-in is HTTP Basic, on only when APP_USERS is set ("name:password,name:password"). It is meant to
-keep strangers out of a demo behind HTTPS; it is not an account system (no roles, no per-user jobs).
+Everything needs a signed-in person except PUBLIC and the static files, so a new route is closed until
+someone opens it here. SIGN_IN=0 switches accounts off, for use on your own computer only.
 """
 
 from __future__ import annotations
 
-import base64
-import binascii
-import secrets
-
 from fastapi import Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 
+from app import accounts
 from app.config import settings
 
-OPEN_PATHS = {"/healthz"}  # monitoring must work without a password
+PUBLIC = {"/healthz", "/sign-in", "/api/sign-in"}
+WITH_TEMPORARY_PASSWORD = {"/api/me", "/api/password", "/api/sign-out"}  # all it may be used for
+PAGES = {"/", "/admin"}  # opened by a person, who is sent to the sign-in page instead of shown an error
 HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "SAMEORIGIN",  # the page shows its own PDF in a frame
@@ -23,54 +23,47 @@ HEADERS = {
 }
 
 
-def _user_list() -> str:
-    """APP_USERS without quotes around it: `docker run --env-file` passes them on as part of the value."""
-    value = settings.app_users.strip()
-    return value[1:-1] if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'" else value
+def cookie_name() -> str:
+    # Browsers only accept the __Host- prefix on a secure cookie of exactly this site.
+    return "__Host-session" if settings.cookie_secure else "session"
 
 
-def _users() -> dict[str, str]:
-    pairs = (entry.strip().partition(":") for entry in _user_list().split(",") if entry.strip())
-    return {name: password for name, _, password in pairs if name and password}
-
-
-def _signed_in(header: str, users: dict[str, str]) -> bool:
-    scheme, _, token = header.partition(" ")
-    if scheme.lower() != "basic":
-        return False
-    try:
-        name, _, password = base64.b64decode(token, validate=True).decode("utf-8").partition(":")
-    except (binascii.Error, UnicodeDecodeError):
-        return False
-    expected = users.get(name)
-    # Compare even for an unknown name, so the answer takes the same time.
-    same = secrets.compare_digest(password.encode(), (expected or secrets.token_hex()).encode())
-    return expected is not None and same
-
-
-def _refusal(request: Request) -> Response | None:
-    if _user_list() and request.url.path not in OPEN_PATHS:
-        # A set but unusable APP_USERS has no users, so it locks everyone out instead of letting all in.
-        if not _signed_in(request.headers.get("authorization", ""), _users()):
-            return JSONResponse(
-                {"detail": "Please sign in."}, status_code=401,
-                headers={"WWW-Authenticate": 'Basic realm="Packet Formatter", charset="UTF-8"'},
-            )
-    if request.method == "POST":
-        length = request.headers.get("content-length", "")
-        if not length.isdigit() and "transfer-encoding" in request.headers:
-            return JSONResponse({"detail": "The upload size is missing."}, status_code=411)
-        limit_mb = settings.max_upload_mb + settings.max_watermark_mb + 1  # 1 MB for the form itself
-        if length.isdigit() and int(length) > limit_mb * 1024 * 1024:
-            return JSONResponse(
-                {"detail": f"The file is too large. Packets can be up to {settings.max_upload_mb} MB."},
-                status_code=413,
-            )
+def _bad_request(request: Request) -> Response | None:
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return None
+    if request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none"):
+        return JSONResponse({"detail": "This request came from another website."}, status_code=403)
+    length = request.headers.get("content-length", "")
+    if not length.isdigit() and "transfer-encoding" in request.headers:
+        return JSONResponse({"detail": "The upload size is missing."}, status_code=411)
+    limit_mb = settings.max_upload_mb + settings.max_watermark_mb + 1  # 1 MB for the form itself
+    if length.isdigit() and int(length) > limit_mb * 1024 * 1024:
+        return JSONResponse(
+            {"detail": f"The file is too large. Packets can be up to {settings.max_upload_mb} MB."}, status_code=413)
     return None
 
 
+def _identify(request: Request) -> Response | None:
+    """Set request.state.user, or return the refusal."""
+    path = request.url.path
+    request.state.user = accounts.NOBODY
+    if not settings.sign_in or path in PUBLIC or path.startswith("/static/"):
+        return None
+    user = accounts.user_for(request.cookies.get(cookie_name()))
+    if user and (not user.must_change or path in WITH_TEMPORARY_PASSWORD):
+        request.state.user = user
+        return None
+    if path in PAGES:
+        return RedirectResponse("/sign-in", status_code=303)
+    if user:
+        return JSONResponse({"detail": "Please choose your own password first."}, status_code=403)
+    return JSONResponse({"detail": "Please sign in."}, status_code=401)
+
+
 async def guard(request: Request, call_next) -> Response:
-    response = _refusal(request) or await call_next(request)
+    response = _bad_request(request) or await run_in_threadpool(_identify, request) or await call_next(request)
     for name, value in HEADERS.items():
         response.headers.setdefault(name, value)
+    if not request.url.path.startswith("/static/"):
+        response.headers.setdefault("Cache-Control", "no-store")  # nothing private stays on a shared computer
     return response

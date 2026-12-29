@@ -2,7 +2,8 @@
 // API contract: docs/DESIGN.md section 10. All server text goes in via textContent, never innerHTML;
 // the preview HTML (ours, escaped) is shown in a sandboxed iframe.
 
-const $ = (id) => document.getElementById(id);
+import { $, api, postJson, request, show, showPerson } from "./api.js";
+
 const OUTPUT_STATES = ["OUTPUT_VALIDATED", "DELIVERED"];
 const WORKING_STATES = ["RULEBOOK_DRAFTING", "PREVIEW_APPROVED", "TRANSFORMED"];
 const GONE = "That packet is no longer on the server. Please upload it again.";
@@ -13,24 +14,7 @@ let justSaved = false;
 
 // ---- helpers ---------------------------------------------------------------------------------
 
-function detailText(detail) {
-  if (Array.isArray(detail)) return detail.map((d) => (typeof d === "string" ? d : d.msg || JSON.stringify(d))).join(" ");
-  return String(detail);
-}
-
-async function request(path, options) {
-  let res;
-  try { res = await fetch(path, options); } catch { throw new Error("Could not reach the server. Check your connection and try again."); }
-  if (res.ok) return res;
-  let body = null;
-  try { body = await res.json(); } catch { /* not JSON */ }
-  const error = new Error(body && body.detail ? detailText(body.detail) : `The server answered ${res.status}. Please try again.`);
-  error.status = res.status;
-  throw error;
-}
-
-const api = async (path, options) => (await request(path, options)).json();
-const post = (action, options = {}) => api(`/api/jobs/${job.id}/${action}`, { method: "POST", ...options });
+const post = (action, body) => postJson(`/api/jobs/${job.id}/${action}`, body);
 
 function setStatus(text, isError = false) {
   $("upload-status").textContent = text;
@@ -42,8 +26,6 @@ function busy(on) {
   document.querySelectorAll("button").forEach((b) => { b.disabled = on; });
   show("progress", on);
 }
-
-function show(id, on) { $(id).hidden = !on; }
 
 function listItem(text, kind = "") {
   const li = document.createElement("li");
@@ -200,6 +182,7 @@ $("start-over").addEventListener("click", () => {
   $("chat-input").value = "";
   form.file.value = "";
   syncFile(true);
+  loadPackets();
   form.file.focus();
 });
 
@@ -220,24 +203,27 @@ $("chat-form").addEventListener("submit", async (e) => {
   $("chat-error").textContent = "";
   setStatus("Updating the layout.");
   const sent = await run(
-    () => post("chat", { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message }) }),
+    () => post("chat", { message }),
     (m) => { setStatus(""); $("chat-error").textContent = m; },
   );
   if (sent) $("chat-input").value = "";
 });
 
 // Ask for the packet first: a plain link to a deleted one would replace this page with the raw error.
-[["download-docx", "docx"], ["view-pdf", "pdf"]].forEach(([id, kind]) => $(id).addEventListener("click", async (e) => {
-  e.preventDefault();
-  const { href, target } = e.currentTarget;
+async function openFile(id, kind) {
   try {
-    const { downloads } = await api(`/api/jobs/${job.id}`);
+    const { downloads } = await api(`/api/jobs/${id}`);
     if (!downloads[kind]) setStatus("This packet is being updated. Please try again in a moment.");
-    else if (target) window.open(href, target, "noopener");
-    else location.assign(href);  // sent as a download, so this page stays
+    else if (kind === "pdf") window.open(downloads.pdf, "_blank", "noopener");
+    else location.assign(downloads.docx);  // sent as a download, so this page stays
   } catch (err) {
     setStatus(err.status === 404 ? GONE : err.message, true);
   }
+}
+
+[["download-docx", "docx"], ["view-pdf", "pdf"]].forEach(([id, kind]) => $(id).addEventListener("click", (e) => {
+  e.preventDefault();
+  openFile(job.id, kind);
 }));
 
 $("approve-output").addEventListener("click", async () => {
@@ -357,7 +343,50 @@ async function resume() {
   });
 }
 
+// ---- my packets --------------------------------------------------------------------------------------
+
+function packetItem(p) {
+  const li = document.createElement("li");
+  const name = document.createElement(p.available ? "a" : "span");
+  name.textContent = p.file_name || "Packet";
+  if (p.available) name.href = `#${p.id}`;  // opens it: see the hashchange listener
+  const details = document.createElement("span");
+  const when = new Date(p.created_at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+  details.className = "packet-details";
+  details.textContent = `Level ${p.level}, ${p.subject}, Week ${p.week}. ${when}`;
+  const status = document.createElement("span");
+  status.className = "packet-status";
+  status.textContent = p.status;
+  li.append(name, details, status);
+  if (p.status === "Ready") {
+    const download = document.createElement("button");
+    download.type = "button";
+    download.className = "secondary";
+    download.textContent = "Download";
+    download.setAttribute("aria-label", `Download ${name.textContent}`);
+    download.addEventListener("click", () => openFile(p.id, "docx"));
+    li.append(download);
+  }
+  return li;
+}
+
+async function loadPackets() {
+  try {
+    const packets = await api("/api/packets");
+    $("packet-list").replaceChildren(...packets.map(packetItem));
+    show("no-packets", !packets.length);
+  } catch { /* the list is a convenience: the page works without it */ }
+}
+
+async function loadPerson() {
+  try { show("manage", (await showPerson()).is_admin); } catch { /* a sign-in problem shows with the next action */ }
+}
+
+window.addEventListener("hashchange", resume);
+
+loadPerson();
 loadOptions();
+loadPackets();
 syncFile();
 syncWatermark();
 resume();

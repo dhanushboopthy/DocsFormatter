@@ -1,0 +1,136 @@
+"""Browser tests for signing in, "My packets" and the admin page. Run with: pytest -m browser"""
+
+import shutil
+
+import pytest
+
+pytest.importorskip("playwright")
+from playwright.sync_api import expect  # noqa: E402
+from test_ui import SECOND, browser, page, pytestmark, server, upload  # noqa: E402, F401
+
+from app import accounts  # noqa: E402
+from app.config import settings  # noqa: E402
+
+PASSWORD = "correct horse battery"
+
+
+@pytest.fixture(autouse=True)
+def with_accounts(isolated, monkeypatch):
+    monkeypatch.setattr(settings, "sign_in", True)
+
+
+def add(email="dana@example.com", name="Dana", is_admin=False):
+    """Someone who has already chosen their own password."""
+    temporary = accounts.add(email, name, is_admin)
+    accounts.change_password(accounts.user_for(accounts.sign_in(email, temporary)), temporary, PASSWORD)
+
+
+def sign_in(page, email="dana@example.com", password=PASSWORD):
+    page.fill("#sign-in-form [name=email]", email)
+    page.fill("#sign-in-form [name=password]", password)
+    page.click("#sign-in-form button")
+
+
+def test_first_sign_in_asks_for_an_own_password(page):
+    temporary = accounts.add("dana@example.com", "Dana Lee")
+    page.reload()
+    expect(page.locator("#step-sign-in")).to_be_visible()
+    sign_in(page, password="wrong")
+    expect(page.locator("#sign-in-error")).to_contain_text("do not match")
+    sign_in(page, password=temporary)
+    expect(page.locator("#step-password")).to_be_visible()
+    page.fill("[name=new]", PASSWORD)
+    page.fill("[name=again]", PASSWORD + "x")
+    page.click("#password-form button")
+    expect(page.locator("#password-error")).to_contain_text("not the same")
+    page.fill("[name=again]", PASSWORD)
+    page.click("#password-form button")
+    expect(page.locator("#person")).to_have_text("Dana Lee")
+    expect(page.locator("#step-upload")).to_be_visible()
+    expect(page.locator("#manage")).to_be_hidden()  # not an admin
+
+
+def test_signing_out_and_in_returns_to_the_same_packet(page, server):
+    add()
+    page.reload()
+    sign_in(page)
+    upload(page, SECOND, level="A", week="3")
+    expect(page.locator("#step-preview")).to_be_visible()
+    link = page.evaluate("location.hash")
+    page.click("#sign-out")
+    expect(page.locator("#step-sign-in")).to_be_visible()
+    page.goto(f"{server}/{link}")
+    sign_in(page)
+    expect(page.locator("#step-preview")).to_be_visible()
+
+
+def test_a_session_that_ended_leads_to_the_sign_in_page(page):
+    add()
+    page.reload()
+    sign_in(page)
+    expect(page.locator("#person")).to_have_text("Dana")
+    accounts.set_disabled(1, True)
+    page.set_input_files("input[name=file]", str(SECOND))  # asks the server for the week
+    expect(page.locator("#step-sign-in")).to_be_visible()
+
+
+def test_my_packets_lists_opens_and_downloads(page, old_sample):
+    add()
+    page.reload()
+    sign_in(page)
+    expect(page.locator("#no-packets")).to_be_visible()
+    upload(page, old_sample, level="D", week="1")
+    expect(page.locator("#step-output")).to_be_visible()
+    expect(page.locator("#my-packets")).to_be_hidden()
+    page.click("#start-over")
+    item = page.locator("#packet-list li")
+    expect(item).to_have_count(1)
+    expect(item).to_contain_text("Level D, ELA, Week 1")
+    expect(item).to_contain_text("Ready")
+    with page.expect_download():
+        item.get_by_role("button").click()
+    item.get_by_role("link").click()
+    expect(page.locator("#step-output")).to_be_visible()
+
+    shutil.rmtree(settings.jobs_dir)
+    page.click("#start-over")
+    expect(item).to_contain_text("Files deleted")
+    expect(item.get_by_role("link")).to_have_count(0)
+
+
+def test_an_admin_manages_people_and_layouts(page):
+    add("boss@example.com", "Boss", is_admin=True)
+    page.reload()
+    sign_in(page, "boss@example.com")
+    page.click("#manage")
+    expect(page.locator("#people tr")).to_have_count(1)
+    expect(page.locator("#people")).to_contain_text("Boss (you)")
+    expect(page.locator("#people button")).to_have_count(0)  # nothing to do to yourself
+
+    page.fill("#add-form [name=name]", "Lee <b>Ray</b>")
+    page.fill("#add-form [name=email]", "lee@example.com")
+    page.click("#add-form button")
+    expect(page.locator("#temporary-for")).to_have_text("Lee <b>Ray</b>")
+    first = page.locator("#temporary-password").inner_text()
+    assert accounts.sign_in("lee@example.com", first)
+    lee = page.locator("#people tr", has_text="lee@example.com")
+    expect(lee).to_contain_text("Has not signed in yet")
+
+    page.once("dialog", lambda d: d.accept())
+    lee.get_by_role("button", name="Reset password").click()
+    expect(page.locator("#temporary-password")).not_to_have_text(first)
+    lee.get_by_role("button", name="Disable").click()
+    expect(lee).to_contain_text("Disabled")
+    lee.get_by_role("button", name="Enable").click()
+    expect(lee.get_by_role("button", name="Disable")).to_be_visible()
+
+    page.fill("#add-form [name=name]", "Lee")
+    page.fill("#add-form [name=email]", "lee@example.com")
+    page.click("#add-form button")
+    expect(page.locator("#status")).to_contain_text("already has an account")
+
+    layout = page.locator("#layouts tr")
+    expect(layout).to_contain_text("In use")
+    layout.get_by_role("button").click()
+    expect(layout).to_contain_text("Off")
+    expect(page.locator("#status")).to_contain_text("switched off")

@@ -26,7 +26,9 @@ class Settings(BaseSettings):
     margin_min_in: float = 0.5
     page_reduction_target: float = 0.30
 
-    app_users: str = ""  # "name:password,name:password" turns on sign-in; empty = open (local use)
+    sign_in: bool = True  # False = no accounts, for use on your own computer only
+    cookie_secure: bool = True  # False only to sign in over plain http in a browser that insists (Safari)
+    history_days: float = 90  # "My packets" keeps names and dates this long; the files go with the job
     # Uploads and results are deleted this long after last use. 0 = keep them: the default on your own
     # computer. The server image sets 24 (see Dockerfile).
     job_ttl_hours: float = 0
