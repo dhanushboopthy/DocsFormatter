@@ -1,4 +1,7 @@
-# ELA Packet Formatter (POC)
+# Document Formatter
+
+(Before December 2026: ELA Packet Formatter. In the code and in these documents a "packet" is one document of
+homework; the pages of the app only say "document".)
 
 Converts weekly ELA homework packets (`.docx`) from the "Old" plain format into the fixed
 "New" house style: header, footer and watermark on every page, cleaner headings, and a more
@@ -68,7 +71,7 @@ a release.
   together, and one email 100 from everywhere. The addresses are forgotten within about an hour.
 - Behind an HTTPS proxy, the app must be told which proxy to believe (`FORWARDED_ALLOW_IPS`), as `deploy/` does.
   Otherwise everyone seems to come from one address, and the ten tries count for all lines together.
-- **My packets** keeps names and dates for 90 days (`HISTORY_DAYS`), longer than the files.
+- **My documents** keeps names and dates for 90 days (`HISTORY_DAYS`), longer than the files.
 - Accounts, sessions and history are in `var/app.db` (SQLite).
 
 ## Many packets at once
@@ -126,7 +129,7 @@ app/
   worker.py          The line of packets being worked on; puts them back after a crash or restart
   batches.py         Packets uploaded together: which one is reviewed for a new layout
   accounts.py        People, passwords, sessions; also the command that adds the first admin
-  account_routes.py  Sign-in, own password, "My packets" and the admin page
+  account_routes.py  Sign-in, own password, "My documents" and the admin page
   packets.py         Lists of packets: history and batches
   db.py              SQLite file for accounts, sessions and history
   audit.py           The record of who approved, rejected or switched a layout, and when

@@ -36,8 +36,8 @@ def line(page, name):
 
 def test_several_files_get_a_week_each_and_share_the_details(page, files):
     choose(page, files("known", "a", "b"))
-    expect(page.locator("#file-name")).to_have_text("3 packets chosen")
-    expect(page.locator(CONVERT)).to_have_text("Convert 3 packets")
+    expect(page.locator("#file-name")).to_have_text("3 documents chosen")
+    expect(page.locator(CONVERT)).to_have_text("Convert 3 documents")
     expect(page.locator("#details-summary")).to_have_text("Level K, ELA, default watermark")
     weeks = page.locator("#file-list input")
     expect(weeks).to_have_count(3)
@@ -108,7 +108,7 @@ def test_a_refresh_returns_to_the_batch(page, files, held):  # noqa: F811
     expect(line(page, "known.docx")).to_contain_text("Converting")
     held.set()
     expect(line(page, "known.docx")).to_contain_text("Ready")
-    expect(page.locator("#batch-title")).to_have_text("2 packets")
+    expect(page.locator("#batch-title")).to_have_text("2 documents")
 
 
 def test_a_packet_left_behind_does_not_take_over_the_screen(page, files, held):  # noqa: F811
@@ -128,7 +128,7 @@ def test_a_packet_left_behind_does_not_take_over_the_screen(page, files, held): 
     expect(page.locator("#start-over")).to_be_enabled()
 
     # Either file may have come first and be the one to review.
-    first = page.locator("#batch-list li", has_text="Save its layout to convert the packet that waits for it")
+    first = page.locator("#batch-list li", has_text="Save its layout to convert the document that waits for it")
     expect(first).to_have_count(1)
     first.get_by_role("button", name="Review").click()
     expect(page.locator("#save-layout")).to_contain_text("waiting for this layout")
@@ -228,7 +228,7 @@ def test_my_packets_says_which_packet_others_wait_for(page, files):
     page.click("#approve-preview")
     expect(page.locator("#step-output")).to_be_visible()
     page.click("#start-over")
-    expect(page.locator("#packet-list")).to_contain_text("Save its layout to convert the packet that waits for it")
+    expect(page.locator("#packet-list")).to_contain_text("Save its layout to convert the document that waits for it")
 
 
 def test_leaving_is_warned_about_while_any_batch_is_uploading(page, files):
@@ -236,7 +236,7 @@ def test_leaving_is_warned_about_while_any_batch_is_uploading(page, files):
     page.route("**/api/jobs", lambda route: waiting.append(route) if len(waiting) < 2 else route.continue_())
     choose(page, files("a", "b", "known"))
     page.click(CONVERT)  # two uploads hang, one is still to come
-    expect(page.locator("#batch-title")).to_have_text("Converting 3 packets")
+    expect(page.locator("#batch-title")).to_have_text("Converting 3 documents")
     page.click("#start-over")
     choose(page, files("known", "a"))
     page.click(CONVERT)
@@ -281,7 +281,7 @@ def test_files_that_are_not_word_are_left_out_and_too_many_refused(page, files, 
     pdf.write_bytes(b"%PDF-1.4")
     choose(page, [*files("known", "a"), str(pdf)])
     expect(page.locator("#upload-status")).to_contain_text('Left out, as only Word files (.docx) can be converted: "scan.pdf"')
-    expect(page.locator(CONVERT)).to_have_text("Convert 2 packets")
+    expect(page.locator(CONVERT)).to_have_text("Convert 2 documents")
 
     many = []
     for n in range(settings.max_batch + 1):

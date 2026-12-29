@@ -62,7 +62,7 @@ def reach_preview(page):
 # ---- the page --------------------------------------------------------------------------------------
 
 def test_page_loads_with_the_form_and_options(page):
-    expect(page).to_have_title("ELA Packet Formatter")
+    expect(page).to_have_title("Document Formatter")
     assert page.locator("#level option").all_inner_texts() == ["K", "A", "B", "C", "D"]
     expect(page.locator("#subject-options option")).to_have_count(1)
     assert page.locator("#subject-options option").first.get_attribute("value") == "ELA"
@@ -501,9 +501,66 @@ def test_page_counts_and_the_pdf_are_shown_with_the_result(page, old_sample, mon
     upload(page, old_sample)
     expect(page.locator("#pages-old-text")).to_have_text("14 pages")
     expect(page.locator("#pages-new-text")).to_have_text("7 pages")
+    expect(page.locator("#pages-old i")).to_have_count(14)  # one sheet for each page
+    expect(page.locator("#pages-new i")).to_have_count(7)
     expect(page.locator("#pages-note")).to_contain_text("50% fewer pages")
     expect(page.locator("#pdf-frame iframe")).to_have_attribute("src", re.compile(r"output\.pdf$"))
     expect(page.locator("#view-pdf")).to_be_visible()
+
+
+@pytest.mark.parametrize("before, after, sheets, note", [
+    (28, 15, (28, 15), None), (29, 15, (15, 8), "Each sheet stands for 2 pages."),
+    (100, 52, (20, 11), "Each sheet stands for 5 pages."), (3000, 1, (28, 1), "Each sheet stands for 108 pages."),
+])
+def test_a_long_document_is_drawn_with_fewer_sheets_and_says_so(before, after, sheets, note, page, old_sample, monkeypatch):
+    from app import pipeline
+
+    real = pipeline.validate_output
+
+    def with_pages(*args, **kwargs):
+        report = real(*args, **kwargs)
+        report.old_pages, report.new_pages, report.page_reduction = before, after, 1 - after / before
+        return report
+
+    monkeypatch.setattr(pipeline, "validate_output", with_pages)
+    upload(page, old_sample)
+    expect(page.locator("#pages-old-text")).to_have_text(f"{before} pages")  # the number is always exact
+    expect(page.locator("#pages-old i")).to_have_count(sheets[0])
+    expect(page.locator("#pages-new i")).to_have_count(sheets[1])
+    if note:
+        expect(page.locator("#pages-note")).to_contain_text(note)
+    else:
+        expect(page.locator("#pages-note")).not_to_contain_text("stands for")
+    for width in (1200, 375):
+        page.set_viewport_size({"width": width, "height": 800})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_the_result_page_shows_nothing_that_needs_no_action(page, old_sample, monkeypatch):
+    """A longer document and what was made to fit are in the report; what must be looked at is a neutral note."""
+    from app import pipeline
+
+    real, check = pipeline.validate_output, "There is 1 floating text box or shape. Please check it."
+
+    def longer(*args, **kwargs):
+        report = real(*args, **kwargs)
+        report.old_pages, report.new_pages, report.page_reduction = 41, 48, 1 - 48 / 41
+        report.adjusted.append("1 picture was made smaller.")
+        report.warnings.append(check)
+        return report
+
+    monkeypatch.setattr(pipeline, "validate_output", longer)
+    upload(page, old_sample)
+    expect(page.locator("#result-name")).to_contain_text("48 pages")
+    expect(page.locator("#pages")).to_be_hidden()
+    expect(page.locator("#validation li")).to_have_count(2)
+    expect(page.locator("#validation li.note")).to_have_text(check)
+    shown = page.evaluate("document.body.innerText")
+    assert "41" not in shown and "target" not in shown and "smaller" not in shown and "%" not in shown
+    with page.expect_download() as found:
+        page.click("#download-report")
+    report = Path(found.value.path()).read_text()
+    assert "41 before, 48 after" in report and "1 picture was made smaller." in report and "target" not in report
 
 
 def test_the_report_can_be_downloaded_with_the_result(page, old_sample):

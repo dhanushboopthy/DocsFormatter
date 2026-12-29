@@ -166,7 +166,7 @@ def test_the_zip_holds_every_ready_packet_once(client, old_sample):
     for name, week in (("Prefixes.docx", "1"), ("prefixes.docx", "1"), ("Prefixes.docx", "2"), ("new.docx", "1")):
         add(client, SECOND if name == "new.docx" else old_sample, name, week)
     r = client.get(f"/api/batches/{BATCH}/packets.zip")
-    assert r.status_code == 200 and "Packets.zip" in r.headers["content-disposition"]
+    assert r.status_code == 200 and "Documents.zip" in r.headers["content-disposition"]
     assert int(r.headers["content-length"]) == len(r.content)
     with zipfile.ZipFile(io.BytesIO(r.content)) as z:
         assert z.namelist() == ["Prefixes - Level D - Week 1.docx", "prefixes - Level D - Week 1 (2).docx",

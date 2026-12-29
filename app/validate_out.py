@@ -41,7 +41,8 @@ class OutputError(Exception):
 class OutputReport:
     ok: bool = True
     errors: list[str] = field(default_factory=list)
-    warnings: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)  # what the person should look at; shown with the result
+    adjusted: list[str] = field(default_factory=list)  # what was changed to make it fit; only in the validation report
     missing_text: list[str] = field(default_factory=list)  # Old text neither present nor explained by a declared edit
     old_pages: int | None = None
     new_pages: int | None = None          # LibreOffice count: approximate
@@ -348,13 +349,7 @@ def _add_pages(report: OutputReport, input_docx: Path, output_docx: Path, work_d
         return
     report.add("The file opens and its pages can be counted", [])
     report.old_pages, report.new_pages = old, new
-    report.page_reduction = 1 - new / old
-    target = settings.page_reduction_target
-    if report.page_reduction < target:
-        report.warnings.append(
-            f"Only {report.page_reduction:.0%} fewer pages ({old} to {new}); the target is {target:.0%}. "
-            "Page counts are approximate (LibreOffice)."
-        )
+    report.page_reduction = 1 - new / old  # whether that is enough is our concern: scripts/check_packets.py says so
 
 
 # ---- the whole report --------------------------------------------------------------------------

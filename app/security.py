@@ -42,7 +42,7 @@ def _bad_request(request: Request) -> Response | None:
         limit_mb = settings.max_upload_mb + settings.max_watermark_mb + 1  # 1 MB for the form itself
         if size > limit_mb * 1024 * 1024:
             return JSONResponse(
-                {"detail": f"The file is too large. Packets can be up to {settings.max_upload_mb} MB."}, status_code=413)
+                {"detail": f"The file is too large. Documents can be up to {settings.max_upload_mb} MB."}, status_code=413)
     elif size > MAX_JSON_BYTES:
         return JSONResponse({"detail": "The request is too large."}, status_code=413)
     return None

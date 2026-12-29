@@ -62,7 +62,7 @@ async def _lifespan(_: FastAPI):
     worker.stop()
 
 
-app = FastAPI(title="ELA Packet Formatter", version="0.1.0", lifespan=_lifespan)
+app = FastAPI(title="Document Formatter", version="0.1.0", lifespan=_lifespan)
 app.middleware("http")(guard)
 app.include_router(account_routes.router)
 
@@ -116,8 +116,8 @@ def _job_response(job: Job) -> dict:
         "working": job.working,  # "waiting", "working" or null
         "notice": job.notice,
         "messages": job.messages,
-        # Every check and changed line is in the report to download, not in each answer.
-        "report": {k: v for k, v in job.report.items() if k not in ("checks", "changes", "made_at")} or None,
+        # Every check, adjustment and changed line is in the report to download, not in each answer.
+        "report": {k: v for k, v in job.report.items() if k not in ("checks", "changes", "adjusted", "made_at")} or None,
         "rulebook": (
             {"id": job.rulebook_id, "version": job.rulebook_version, "status": job.rulebook_status}
             if job.rulebook_id else None
@@ -206,10 +206,10 @@ def create_job_route(
         if not batches.ID.fullmatch(batch):
             errors.append("The batch id is not valid.")
         elif batches.size(batch, request.state.user.id) >= settings.max_batch:
-            errors.append(f"At most {settings.max_batch} packets can be uploaded together.")
+            errors.append(f"At most {settings.max_batch} documents can be uploaded together.")
     if (file.size or 0) > settings.max_upload_mb * 1024 * 1024:
         raise HTTPException(
-            status_code=413, detail=f"The file is too large. Packets can be up to {settings.max_upload_mb} MB.")
+            status_code=413, detail=f"The file is too large. Documents can be up to {settings.max_upload_mb} MB.")
     picture, picture_info = None, None
     if watermark not in WATERMARK_MODES:
         errors.append("Watermark must be the default, your own image, or none.")
@@ -331,7 +331,7 @@ def download_batch(batch: str, request: Request) -> StreamingResponse:
     """The Word files of every packet that is ready."""
     ready = [e for e in _own_batch(batch, request) if e["status"] == "Ready"]
     if not ready:
-        raise HTTPException(status_code=409, detail="None of these packets is ready yet.")
+        raise HTTPException(status_code=409, detail="None of these documents is ready yet.")
     names: set[str] = set()
     f = tempfile.TemporaryFile()  # it has no name on disk, so it is gone however the download ends
     with zipfile.ZipFile(f, "w", zipfile.ZIP_STORED) as z:  # a .docx is compressed already
@@ -345,7 +345,7 @@ def download_batch(batch: str, request: Request) -> StreamingResponse:
     size = f.tell()
     f.seek(0)
     return StreamingResponse(iter(lambda: f.read(64 * 1024), b""), media_type="application/zip", headers={
-        "Content-Disposition": 'attachment; filename="Packets.zip"', "Content-Length": str(size)})
+        "Content-Disposition": 'attachment; filename="Documents.zip"', "Content-Length": str(size)})
 
 
 def _download(job: Job, kind: str, media_type: str) -> FileResponse:
@@ -367,7 +367,7 @@ def _download(job: Job, kind: str, media_type: str) -> FileResponse:
 
 def _result_name(job: Job, suffix: str) -> str:
     """For example "Prefixes - Level D - Week 1.docx", so results are easy to tell apart in Downloads."""
-    stem = Path(job.file_name or "").stem or "Packet"
+    stem = Path(job.file_name or "").stem or "Document"
     return f"{stem} - Level {job.form['level']} - Week {job.form['week']}{suffix}"
 
 
@@ -385,7 +385,7 @@ def download_pdf(job: OwnJob) -> FileResponse:
 def download_report(job: OwnJob) -> HTMLResponse:
     """What was checked, and which lines of text were changed. It has text of the packet in it."""
     if not _has_report(job):
-        raise HTTPException(status_code=409, detail="There is no report for this packet yet.")
+        raise HTTPException(status_code=409, detail="There is no report for this document yet.")
     name = quote(_result_name(job, " - Validation report.html"))
     return HTMLResponse(report_page.render(job), headers={
         "Content-Disposition": f"attachment; filename*=UTF-8''{name}", "Cache-Control": "no-store"})

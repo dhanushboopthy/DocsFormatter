@@ -1,7 +1,7 @@
-// Packets uploaded together: the list with a week for each, the uploads, and the progress of every packet.
-// A batch is only an id the packets share. All text goes in via textContent, never innerHTML.
+// Documents uploaded together: the list with a week for each, the uploads, and the progress of every one.
+// A batch is only an id they share. (The code says "packet" for a document, people never see that word.) All text goes in via textContent, never innerHTML.
 
-import { $, api, postJson, show } from "./api.js";
+import { $, api, badge, postJson, show } from "./api.js";
 
 const AT_ONCE = 2;  // uploads side by side
 const RETRY_WAITS = [1000, 2000, 4000, 8000];  // ms, while the server cannot be reached
@@ -119,13 +119,15 @@ function actionButton(text, name, onClick, primary = false) {
 
 function rowItem(p, actions) {
   const li = document.createElement("li");
-  const name = p.file_name || "Packet";
+  const name = p.file_name || "Document";
   const opens = p.id && ["Ready", "Needs review", "Failed", "Rejected"].includes(p.status);
   const title = element(opens ? "a" : "span", name);
   if (opens) title.href = `#${p.id}`;
   li.append(title, element("span", [p.level && `Level ${p.level}`, `Week ${p.week}`, p.problem].filter(Boolean).join(". "), "packet-details"));
-  li.append(element("span", p.status, "packet-status"));
-  // A packet that others wait for is opened first; it can be downloaded there too.
+  const status = badge(p.status);
+  status.classList.add("packet-status");
+  li.append(status);
+  // A document that others wait for is opened first; it can be downloaded there too.
   if (p.status === "Needs review" || p.holds) li.append(actionButton("Review", name, () => { location.hash = p.id; }, true));
   else if (p.status === "Ready") li.append(actionButton("Download", name, () => actions.download(p.id)));
   if (p.can_retry) li.append(actionButton("Try again", name, () => actions.retry(p.id)));
@@ -147,7 +149,7 @@ function render(packets, actions) {
   const stopped = count("Failed", "Rejected", "Not accepted", "Not uploaded", "Not finished", "Files deleted");
   const waiting = count("Waiting for review");
   const going = rows.length - ready - review - stopped - waiting;
-  $("batch-title").textContent = going ? `Converting ${plural(rows.length, "packet")}` : plural(rows.length, "packet");
+  $("batch-title").textContent = going ? `Converting ${plural(rows.length, "document")}` : plural(rows.length, "document");
   $("batch-summary").textContent = [
     ready && `${ready} ready`, going && `${going} in progress`, review && `${review} to review`,
     waiting && `${waiting} waiting for a layout to be saved`, stopped && `${stopped} not converted`,
@@ -172,7 +174,7 @@ const follow = (id) => openBatch(id).catch((err) => { if (viewing === id) tools.
 // keeps asking. Rejects when the batch is not there, or the person is signed out.
 export async function openBatch(id) {
   if (viewing !== id) {
-    $("batch-title").textContent = "Your packets";
+    $("batch-title").textContent = "Your documents";
     $("batch-summary").textContent = "";
     $("batch-list").replaceChildren();
   }
@@ -227,6 +229,6 @@ $("batch-zip").addEventListener("click", async () => {
     await api(`/api/batches/${viewing}`);  // a plain link to a deleted batch would replace this page
     location.assign(`/api/batches/${viewing}/packets.zip`);
   } catch (err) {
-    tools.status(err.status === 404 ? "These packets are no longer on the server." : err.message, true);
+    tools.status(err.status === 404 ? "These documents are no longer on the server." : err.message, true);
   }
 });

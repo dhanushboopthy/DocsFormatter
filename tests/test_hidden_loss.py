@@ -125,7 +125,7 @@ def test_a_table_wider_than_the_page_is_made_narrower(result):
     assert wide.find("w:tblPr/w:tblW", X).get(W + "w") == "9360" and wide.find("w:tblPr/w:tblInd", X).get(W + "w") == "0"
     assert {c.get(W + "w") for c in (*wide.iter(W + "gridCol"), *wide.iter(W + "tcW"))} == {"4680"}
     assert small.find("w:tblPr/w:tblW", X).get(W + "w") == "6000"
-    assert any("1 table was wider than the page" in w for w in job.report["warnings"])
+    assert any("1 table was wider than the page" in w for w in job.report["adjusted"])
 
 
 def test_a_list_in_a_text_box_in_a_table(result):

@@ -2,12 +2,13 @@
 // API contract: docs/DESIGN.md section 10. All server text goes in via textContent, never innerHTML;
 // the preview HTML (ours, escaped) is shown in a sandboxed iframe.
 
-import { $, api, postJson, request, show, showPerson } from "./api.js";
+import { $, api, badge, postJson, request, show, showPerson } from "./api.js";
 import { chooseFiles, chosenFiles, closeBatch, missingWeek, openBatch, sendBatch, setTools } from "./batch.js";
 
 const OUTPUT_STATES = ["OUTPUT_VALIDATED", "DELIVERED"];
 const RETRY_STATES = ["VALIDATED", "FINGERPRINTED", "REJECTED"];  // uploaded, but neither planned nor converted
-const GONE = "That packet is no longer on the server. Please upload it again.";
+const SHEETS = 28;  // drawn at most, two rows; in a longer document each sheet stands for several pages
+const GONE = "That document is no longer on the server. Please upload it again.";
 const form = $("upload-form");
 
 let job = null;
@@ -37,7 +38,7 @@ function busy(on) {
 function listItem(text, kind = "") {
   const li = document.createElement("li");
   li.textContent = text;
-  if (kind) li.className = kind;  // ok / warn / err / user / system: styled in styles.css
+  if (kind) li.className = kind;  // ok / note / err / user / system: styled in styles.css
   return li;
 }
 
@@ -72,28 +73,30 @@ function renderChat() {
 }
 
 function renderPages(report) {
-  show("pages", Boolean(report.old_pages));
-  if (!report.old_pages) return;
-  const most = Math.max(report.old_pages, report.new_pages);
+  const most = report.old_pages;
+  const each = [1, 2, 5, 10, 20, 50, 100].find((n) => most / n <= SHEETS) || Math.ceil(most / SHEETS);
   for (const [id, count] of [["pages-old", report.old_pages], ["pages-new", report.new_pages]]) {
-    $(id).style.width = `${(count / most) * 100}%`;
+    $(id).replaceChildren(...Array.from({ length: Math.ceil(count / each) }, () => document.createElement("i")));
     $(`${id}-text`).textContent = count === 1 ? "1 page" : `${count} pages`;
   }
   const saved = Math.round(report.page_reduction * 100);
-  $("pages-note").textContent = `${saved > 0 ? `${saved}% fewer pages. ` : ""}Page counts are approximate and can differ slightly in Word.`;
+  $("pages-note").textContent = `${saved > 0 ? `${saved}% fewer pages. ` : ""}${each > 1 ? `Each sheet stands for ${each} pages. ` : ""}Page counts are approximate and can differ slightly in Word.`;
 }
 
 function renderOutput() {
   const report = job.report || {};
   const { level, subject, week } = job.details;
-  $("result-name").textContent = [job.file_name, `Level ${level}`, subject, `Week ${week}`].filter(Boolean).join(", ");
-  renderPages(report);
+  const saves = report.old_pages > report.new_pages;  // else there is nothing to compare: only how long it is
+  const pages = report.new_pages && !saves && (report.new_pages === 1 ? "1 page" : `${report.new_pages} pages`);
+  $("result-name").textContent = [job.file_name, `Level ${level}`, subject, `Week ${week}`, pages].filter(Boolean).join(", ");
+  show("pages", saves);
+  if (saves) renderPages(report);
 
   const parts = job.watermark === "none" ? "header and footer are present (no watermark, as chosen)" : "header, footer and watermark are present";
   const items = [];
   if (report.ok) items.push([`All checks passed: the file is valid, nothing was lost, and the ${parts}.`, "ok"]);
   (report.errors || []).forEach((e) => items.push([e, "err"]));
-  (report.warnings || []).forEach((w) => items.push([w, "warn"]));
+  (report.warnings || []).forEach((w) => items.push([w, "note"]));  // something to look at, nothing that went wrong
   $("validation").replaceChildren(...items.map(([text, kind]) => listItem(text, kind)));
 
   show("download-report", Boolean(job.report_link));
@@ -105,7 +108,7 @@ function renderOutput() {
   $("view-pdf").href = pdf || "#";
   $("pdf-frame").replaceChildren();
   if (pdf) {
-    const el = frame("The converted packet");
+    const el = frame("The converted document");
     el.src = pdf;  // a new frame each time, so a reconverted file is loaded again
     $("pdf-frame").append(el);
   }
@@ -120,8 +123,8 @@ async function render(next) {
   closeBatch();
   show("batch-back", Boolean(job.batch));
   $("save-layout-why").textContent = job.batch
-    ? "Packets uploaded together with this one may be waiting for this layout. Save it to convert them."
-    : "Save it and packets built the same way will convert without a review.";
+    ? "Documents uploaded together with this one may be waiting for this layout. Save it to convert them."
+    : "Save it and documents built the same way will convert without a review.";
   $("batch-back").firstElementChild.href = `#batch-${job.batch}`;
   const pending = job.state === "PREVIEW_PENDING";
   const output = OUTPUT_STATES.includes(job.state);
@@ -140,7 +143,7 @@ async function render(next) {
   show("saved-note", justSaved);
   if (justSaved) {
     $("saved-note").textContent = (job.messages[job.messages.length - 1] || "This layout is saved.")
-      + (job.batch ? " Packets uploaded together with this one that have the same layout are being converted now." : "");
+      + (job.batch ? " Documents uploaded together with this one that have the same layout are being converted now." : "");
   }
   renderSteps(output ? "nav-result" : pending ? "nav-review" : "nav-upload");
   // Kept in the address, so a refresh returns to this packet instead of losing it.
@@ -169,8 +172,8 @@ async function whenDone(next, onScreen) {
   for (let failures = 0, wait = 300; current.working && onScreen(); wait = Math.min(wait * 1.5, 1500)) {
     history.replaceState(null, "", `#${current.id}`);
     // Only after a while: a free place is usually found at once.
-    if (current.working === "waiting" && wait > 600) setStatus("Waiting for other packets to finish first.");
-    else if ($("upload-status").textContent.startsWith("Waiting")) setStatus("Working on your packet.");
+    if (current.working === "waiting" && wait > 600) setStatus("Waiting for other documents to finish first.");
+    else if ($("upload-status").textContent.startsWith("Waiting")) setStatus("Working on your document.");
     await new Promise((done) => { setTimeout(done, wait); });
     try {
       current = await api(`/api/jobs/${current.id}`);
@@ -212,9 +215,9 @@ form.addEventListener("submit", async (e) => {
   const customMark = form.watermark.value === "custom";
   const many = chosenFiles().length > 0;
   const missing = [
-    [form.subject, "Please enter the subject in Packet details.", !form.subject.value.trim()],
-    [form.week, "Please enter the week (1 to 52) in Packet details.", !many && !form.week.value.trim()],
-    [form.watermark_image, "Please choose a watermark image in Packet details.", customMark && !form.watermark_image.files.length],
+    [form.subject, "Please enter the subject in Document details.", !form.subject.value.trim()],
+    [form.week, "Please enter the week (1 to 52) in Document details.", !many && !form.week.value.trim()],
+    [form.watermark_image, "Please choose a watermark image in Document details.", customMark && !form.watermark_image.files.length],
   ].find(([, , empty]) => empty);
   if (missing) {
     setDetailsOpen(true);
@@ -239,7 +242,7 @@ form.addEventListener("submit", async (e) => {
     loadOptions();
     return;
   }
-  setStatus("Uploading and checking your packet. This can take up to a minute.");
+  setStatus("Uploading and checking your document. This can take up to a minute.");
   await run(() => api("/api/jobs", { method: "POST", body }));
   loadOptions();  // a subject that just converted is suggested from now on
 });
@@ -269,7 +272,7 @@ $("retry").addEventListener("click", () => {
 });
 
 $("approve-preview").addEventListener("click", () => {
-  setStatus("Converting your packet. This can take up to a minute.");
+  setStatus("Converting your document. This can take up to a minute.");
   return run(() => post("preview/approve"));
 });
 
@@ -277,7 +280,7 @@ $("reject-preview").addEventListener("click", () => run(() => post("reject")));
 
 $("reject-output").addEventListener("click", () => {
   // A result can be the work of several rounds of feedback, and it is gone after this.
-  if (confirm("Reject this layout? The converted file is deleted. Your packet stays, so it can be planned again.")) {
+  if (confirm("Reject this layout? The converted file is deleted. Your document stays, so it can be planned again.")) {
     run(() => post("reject"));
   }
 });
@@ -302,7 +305,7 @@ $("chat-form").addEventListener("submit", async (e) => {
 async function openFile(id, kind) {
   try {
     const { downloads } = await api(`/api/jobs/${id}`);
-    if (!downloads[kind]) setStatus("This packet is being updated. Please try again in a moment.");
+    if (!downloads[kind]) setStatus("This document is being updated. Please try again in a moment.");
     else if (kind === "pdf") window.open(downloads.pdf, "_blank", "noopener");
     else location.assign(downloads.docx);  // sent as a download, so this page stays
   } catch (err) {
@@ -353,7 +356,7 @@ function syncFile(changed = false) {
   chooseFiles([]);
   const file = form.file.files[0];
   const isDocx = Boolean(file) && file.name.toLowerCase().endsWith(".docx");
-  if (file && !isDocx) setStatus(`"${file.name}" is not a Word file. Please choose a .docx packet.`, true);
+  if (file && !isDocx) setStatus(`"${file.name}" is not a Word file. Please choose a .docx file.`, true);
   else if (changed) setStatus("");
   $("drop").classList.toggle("chosen", isDocx);
   $("file-name").replaceChildren(...(isDocx ? [file.name] : emptyDrop.name));
@@ -372,14 +375,14 @@ function syncFiles() {
   const others = all.filter((f) => !docx.includes(f)).map((f) => `"${f.name}"`);
   const tooMany = docx.length > maxBatch;
   const usable = docx.length > 0 && !tooMany;
-  if (tooMany) setStatus(`You chose ${docx.length} packets. At most ${maxBatch} can be converted together.`, true);
+  if (tooMany) setStatus(`You chose ${docx.length} documents. At most ${maxBatch} can be converted together.`, true);
   else if (others.length) setStatus(`Left out, as only Word files (.docx) can be converted: ${others.join(", ")}.`, true);
   else setStatus("");
   chooseFiles(usable ? docx : []);
   $("drop").classList.toggle("chosen", usable);
-  $("file-name").replaceChildren(...(usable ? [`${docx.length} packets chosen`] : emptyDrop.name));
+  $("file-name").replaceChildren(...(usable ? [`${docx.length} documents chosen`] : emptyDrop.name));
   $("drop-hint").textContent = usable ? "Select to choose different files." : emptyDrop.hint;
-  $("convert").textContent = `Convert ${docx.length} packets`;
+  $("convert").textContent = `Convert ${docx.length} documents`;
   hideOffers();
   show("upload-actions", usable);
   if (!usable) setDetailsOpen(false);
@@ -460,7 +463,7 @@ async function resume() {
     } catch (err) {
       if (err.status !== 404) { setStatus(err.message, true); return; }
       $("start-over").click();
-      setStatus("Those packets are no longer on the server. Please upload them again.", true);
+      setStatus("Those documents are no longer on the server. Please upload them again.", true);
     }
     return;
   }
@@ -468,7 +471,7 @@ async function resume() {
   show("step-upload", false);
   await run(async () => {
     const found = await api(`/api/jobs/${id}`);
-    if (found.working) setStatus("Your packet is still being converted. The result will show here.");
+    if (found.working) setStatus("Your document is still being converted. The result will show here.");
     return found;
   }, (message, status) => {
     show("step-upload", true);
@@ -482,24 +485,24 @@ async function resume() {
 function packetItem(p) {
   const li = document.createElement("li");
   const name = document.createElement(p.available ? "a" : "span");
-  name.textContent = p.file_name || "Packet";
+  name.textContent = p.file_name || "Document";
   if (p.available) name.href = `#${p.id}`;  // opens it: see the hashchange listener
   const details = document.createElement("span");
   const when = new Date(p.created_at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
   details.className = "packet-details";
   details.textContent = [`Level ${p.level}, ${p.subject}, Week ${p.week}`, when, p.problem].filter(Boolean).join(". ");
-  const status = document.createElement("span");
-  status.className = "packet-status";
-  status.textContent = p.status;
+  const status = badge(p.status);
+  status.classList.add("packet-status");
   li.append(name, details, status);
-  if (p.status === "Ready") {
-    const download = document.createElement("button");
-    download.type = "button";
-    download.className = "secondary";
-    download.textContent = "Download";
-    download.setAttribute("aria-label", `Download ${name.textContent}`);
-    download.addEventListener("click", () => openFile(p.id, "docx"));
-    li.append(download);
+  const act = { Ready: ["Download", () => openFile(p.id, "docx")], "Needs review": ["Review", () => { location.hash = p.id; }] }[p.status];
+  if (act) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "secondary";
+    button.textContent = act[0];
+    button.setAttribute("aria-label", `${act[0]} ${name.textContent}`);
+    button.addEventListener("click", act[1]);
+    li.append(button);
   }
   return li;
 }

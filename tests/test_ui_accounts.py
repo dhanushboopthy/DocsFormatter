@@ -1,13 +1,15 @@
 """Browser tests for signing in, "My packets" and the admin page. Run with: pytest -m browser"""
 
+import ast
 import copy
+import re
 import shutil
 
 import pytest
 
 pytest.importorskip("playwright")
 from playwright.sync_api import expect  # noqa: E402
-from test_ui import SECOND, pytestmark, upload  # noqa: E402, F401
+from test_ui import ROOT, SECOND, pytestmark, upload  # noqa: E402, F401
 
 from app import accounts, rulebook_store  # noqa: E402
 from app.config import settings  # noqa: E402
@@ -97,6 +99,39 @@ def test_my_packets_lists_opens_and_downloads(page, old_sample):
     page.click("#start-over")
     expect(item).to_contain_text("Files deleted")
     expect(item.get_by_role("link")).to_have_count(0)
+
+
+def test_one_word_for_a_document_and_the_way_around(page):
+    """The code calls a document a packet; people never read that."""
+    add("boss@example.com", "Bo de Vries", is_admin=True)
+    page.reload()
+    assert "packet" not in page.content().split("</head>")[1].split("<script")[0].lower()
+    sign_in(page, "boss@example.com")
+    expect(page.locator("#avatar")).to_have_text("BV")
+    expect(page.get_by_role("link", name="Documents")).to_have_attribute("aria-current", "page")
+    assert "packet" not in page.evaluate("document.body.textContent").lower()
+    upload(page, SECOND, level="A", week="3")
+    expect(page.locator("#step-preview")).to_be_visible()
+    assert "packet" not in page.evaluate("document.body.textContent").lower()
+    page.click("#start-over")
+    page.locator("#packet-list").get_by_role("button", name="Review").click()  # also possible from the list
+    expect(page.locator("#step-preview")).to_be_visible()
+    page.click("#manage")
+    expect(page.get_by_role("link", name="Manage")).to_have_attribute("aria-current", "page")
+    assert "packet" not in page.evaluate("document.body.textContent").lower()
+    page.get_by_role("link", name="Documents").click()
+    expect(page.locator("#step-upload")).to_be_visible()
+
+
+def test_no_message_says_packet():
+    """Texts that reach people from the server: whatever stands between quotes, but not names in the code."""
+    texts = [node.value for f in (ROOT / "app").glob("*.py") for tree in [ast.parse(f.read_text())]
+             for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)
+             and node.value not in {ast.get_docstring(n, clean=False) for n in ast.walk(tree)
+                                    if isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}]
+    said = [t for t in texts if re.search(r"\bpackets?\b", t, re.I) and re.search(r"[a-z] [a-z]", t)
+            and not re.search(r"SELECT|INSERT|DELETE|CREATE|formatting rulebooks|message left out", t)]
+    assert said == []
 
 
 def test_an_admin_manages_people_and_layouts(page):

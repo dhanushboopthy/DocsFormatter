@@ -60,7 +60,7 @@ Non-goals (POC)
 |---|---|---|
 | U1 | Level (K/A/B/C/D), Subject and Week come from an upload form | User |
 | U2 | Same watermark and branding images for all levels | User |
-| U3 | About 30% page reduction is a **warning**, not a hard failure; spacing has hard floors | User |
+| U3 | About 30% page reduction is a goal, not a hard failure, and since December 2026 not shown to users; spacing has hard floors | User |
 | U4 | ~~ELA only~~ Subject is typed freely (ELA and earlier subjects are suggested) and shown in the header exactly as typed; ELA is no longer shown as "English" | User |
 | U5 | LLM via OpenRouter (OpenAI-compatible), key in `OPENROUTER_API_KEY` | User |
 | U6 | Preview before applying a new rulebook is a **placeholder** (structure-only) preview | User |
@@ -238,8 +238,12 @@ plain-language messages.
    `check_pictures`, `check_links`, `check_notes`).
 5. LibreOffice converts both files to PDF (plain timeout `LO_TIMEOUT_S`; the process group is killed on a
    hang); page counts are read from the PDFs. `CHECK_PAGES=0` skips this step.
-6. Page saving: `1 - new/old` is reported. Below `PAGE_REDUCTION_TARGET` (30%) is a **warning**, labelled
-   **approximate** (LibreOffice paginates differently from Word).
+6. Page saving: `1 - new/old`, **approximate** (LibreOffice paginates differently from Word). The result page compares
+   the two only when the document became shorter; otherwise it says how long it is, and the report has both counts. The
+   target (`PAGE_REDUCTION_TARGET`, 30%) is ours, not the user's: only `scripts/check_packets.py` mentions it.
+
+What was changed to make things fit (a picture made smaller, a table narrowed) is in the report only. What a person
+should look at, such as a floating text box that may cover text, is also shown with the result, as a neutral note.
 
 The person can download the report (`report_page.py`): each check with its result, page counts, what to look at,
 missing text, and every line that a declared edit changed, before and after. It holds text of the packet, so it is

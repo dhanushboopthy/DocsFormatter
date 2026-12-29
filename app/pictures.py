@@ -206,15 +206,20 @@ class Carrier:
             part: etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True) for part, root in ((RELS, rels), (TYPES, types))}
 
     def notes(self) -> list[str]:
-        """What a person should look at in the result."""
+        """What was changed to make it fit. Nobody has to do anything about it."""
         def count(n: int) -> str:
             return "1 picture was" if n == 1 else f"{n} pictures were"
         return [note for n, note in (
             (self.shrunk, f"{count(self.shrunk)} larger than the page or column, and made smaller to fit."),
             (self.moved, f"{count(self.moved)} fixed to a place on the page, and now next to the paragraph."),
-            (self.shapes, ("There is 1 floating text box or shape" if self.shapes == 1 else f"There are {self.shapes} floating text boxes or shapes")
-             + ". The text may have moved, so please check that none of it is covered."),
         ) if n]
+
+    def to_check(self) -> list[str]:
+        """What a person should look at in the result."""
+        if not self.shapes:
+            return []
+        found = "There is 1 floating text box or shape" if self.shapes == 1 else f"There are {self.shapes} floating text boxes or shapes"
+        return [f"{found}. The text may have moved, so please check that none of it is covered."]
 
 
 def _drawings(root: etree._Element, *kinds: str) -> list[etree._Element]:

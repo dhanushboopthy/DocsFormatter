@@ -303,14 +303,14 @@ def test_page_saving_is_reported(old_sample, real_output, committed_rulebook, tm
 
 @pytest.mark.libreoffice
 @needs_lo
-def test_saving_below_target_is_a_warning_not_a_failure(old_sample, real_output, committed_rulebook, tmp_path, monkeypatch):
+def test_saving_below_our_target_is_not_told_to_the_user(old_sample, real_output, committed_rulebook, tmp_path, monkeypatch):
     from app.config import settings
 
     monkeypatch.setattr(settings, "page_reduction_target", 0.95)
     out, result = real_output
     r = validate_output(old_sample, out, result.applied_edits, committed_rulebook, FORM, tmp_path)
-    assert r.ok
-    assert any("fewer pages" in w for w in r.warnings)
+    assert r.ok and r.new_pages < r.old_pages
+    assert r.warnings == [] and r.adjusted == []
 
 
 @pytest.mark.libreoffice

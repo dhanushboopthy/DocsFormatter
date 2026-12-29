@@ -53,6 +53,7 @@ def _report_dict(report: OutputReport) -> dict:
         "ok": report.ok,
         "errors": report.errors,
         "warnings": report.warnings,
+        "adjusted": report.adjusted,
         "missing_text": report.missing_text,
         "old_pages": report.old_pages,
         "new_pages": report.new_pages,
@@ -95,14 +96,15 @@ def _convert(job: Job, rulebook: dict) -> None:
             input_path, output, result.applied_edits, rulebook, job.form, job.dir / "work",
             with_pages=settings.check_pages,
         )
-        out_report.warnings += result.notes
+        out_report.adjusted += result.notes
+        out_report.warnings += result.to_check
         if result.skipped_ops:
             out_report.warnings.append(f"{len(result.skipped_ops)} formatting rule(s) of this saved layout cannot be "
                                        "carried out yet, so the result may look different from what was planned.")
     except Exception:  # a crash becomes a failed job with a message, not a server error
         log.exception("conversion failed for job %s", job.id)
         job.result, job.report = None, {}  # not the report of an earlier version either
-        job.messages.append("Something went wrong while converting this packet, so there is no result to download. "
+        job.messages.append("Something went wrong while converting this document, so there is no result to download. "
                             "Your original file is not changed.")
         _set(job, State.FAILED)
         return
@@ -263,7 +265,7 @@ def approve_output(job: Job) -> Job:
             audit.record(db, audit.APPROVED, job.rulebook_id, job.rulebook_version, job.owner)
             promote(job.rulebook_id, job.rulebook_version, settings.rulebooks_dir)
         job.rulebook_status = "approved"
-        job.messages.append("This layout is saved. The next packet with this layout will convert automatically.")
+        job.messages.append("This layout is saved. The next document with this layout will convert automatically.")
         save_job(job)
     return job
 
@@ -273,13 +275,13 @@ def reject(job: Job) -> Job:
     deleted, and the upload stays so that it can be planned again."""
     waits = job.state is State.PREVIEW_PENDING or (job.state in SERVABLE and job.rulebook_status == "draft")
     if not waits:
-        raise StateError("There is no new layout waiting for an answer on this packet.")
+        raise StateError("There is no new layout waiting for an answer on this document.")
     with _plan_lock:
         with connect() as db:
             audit.record(db, audit.REJECTED, job.rulebook_id, job.rulebook_version, job.owner)
         job.rulebook_id = job.rulebook_version = job.rulebook_status = job.draft = job.result = None
         job.report, job.chat = {}, []
-        job.messages = ["You rejected this layout, so it was not saved. Your packet is still here: plan it again, or "
+        job.messages = ["You rejected this layout, so it was not saved. Your document is still here: plan it again, or "
                         "start over."]
         _set(job, State.REJECTED)
     tidy(job)

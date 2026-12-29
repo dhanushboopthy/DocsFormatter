@@ -27,8 +27,8 @@ from app.jobs import Job, load_job, save_job
 log = logging.getLogger(__name__)
 
 WAITING, WORKING = "waiting", "working"
-CRASHED = "Something went wrong while working on this packet. Your file is still here. Please try again."
-INTERRUPTED = "The server was restarted before this packet was finished. Please try again."
+CRASHED = "Something went wrong while working on this document. Your file is still here. Please try again."
+INTERRUPTED = "The server was restarted before this document was finished. Please try again."
 
 inline = False  # tests: do the work inside the request
 
@@ -84,7 +84,7 @@ def submit(job_id: str, check: Callable[[Job], object], action: Callable[[Job], 
     feedback go first. Returns the packet as it is meanwhile."""
     with _lock:
         if job_id in _line:
-            raise pipeline.StateError("This packet is already being worked on.")
+            raise pipeline.StateError("This document is already being worked on.")
         _line[job_id] = WAITING
     try:
         job = load_job(settings.jobs_dir, job_id)  # read inside the line: a click just before may have changed it
@@ -111,7 +111,7 @@ def at_once(job_id: str, action: Callable[[Job], object]) -> Job:
     runs, any other action on this packet is refused, so two clicks cannot both count."""
     with _lock:
         if job_id in _line:
-            raise pipeline.StateError("This packet is being updated. Please wait for the new result.")
+            raise pipeline.StateError("This document is being updated. Please wait for the new result.")
         _line[job_id] = WORKING
     try:
         action(load_job(settings.jobs_dir, job_id))  # read again: a click just before may have changed it

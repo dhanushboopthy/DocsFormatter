@@ -31,7 +31,7 @@ WATERMARK_BANDS = {
 
 # Every phrase the page can show besides role labels, form values and numbers.
 UI_PHRASES = [
-    "Structure preview: no document text is shown", "Rulebook", "Header", "Footer", *WATERMARK_BANDS.values(),
+    "Structure preview: no document text is shown", "Layout version", "Header", "Footer", *WATERMARK_BANDS.values(),
     "Page number", "Repeating group", "style", "keep with next", "columns", "drop label", "renumber",
     "collapse blanks", "to", "page break before", "Level", "Week", "Text pt", "Margins in", "top right bottom left",
 ]
@@ -119,7 +119,7 @@ def render_preview_html(rulebook: dict, metadata: dict, form: dict) -> str:
         '<!doctype html><html><head><meta charset="utf-8"><style>' + _CSS + "</style></head><body>"
         '<div class="page">'
         f'<div class="note">Structure preview: no document text is shown. '
-        f"Rulebook v{int(rulebook['version'])} ({html.escape(str(rulebook['status']))})</div>"
+        f"Layout version {int(rulebook['version'])} ({html.escape(str(rulebook['status']))})</div>"
         f'<div class="band">Header · Level {html.escape(str(form["level"]))} · {html.escape(subject)}</div>'
         f'<div class="band wm">{WATERMARK_BANDS.get(form.get("watermark"), WATERMARK_BANDS["default"])}</div>'
         + f'<div class="band wm">{html.escape(_sizes(rulebook["layout"]))}</div>'

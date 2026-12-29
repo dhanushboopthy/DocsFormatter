@@ -1,4 +1,4 @@
-"""Lists of packets: what each person converted, and the packets of one batch. The list outlives the files,
+"""Lists of packets (the code's word for a document; people only see "document"): what each person converted, and the packets of one batch. The list outlives the files,
 which go with the job.
 
 Who may open a job is decided by the owner in job.json (main.own_job), not by this list.
@@ -60,13 +60,13 @@ def _entry(row: sqlite3.Row, families: dict[str, list[Job]]) -> dict:
             families[job.batch] = [job, *batches.siblings(job)]
         others = [o for o in families[job.batch] if o.id != job.id]
     if waits and (first := batches.leader(job, others)):
-        return {**entry, "status": "Waiting for review", "problem": f"Same new layout as {first.file_name or 'another packet'}."}
+        return {**entry, "status": "Waiting for review", "problem": f"Same new layout as {first.file_name or 'another document'}."}
     holds = sum(o.state is State.LAYOUT_WAITING and o.layout == job.layout for o in others) if to_save else 0
     if holds:
-        waiting = "the packet that waits for it" if holds == 1 else f"the {holds} packets that wait for it"
+        waiting = "the document that waits for it" if holds == 1 else f"the {holds} documents that wait for it"
         return {**entry, "status": "Ready", "holds": holds, "problem": f"Save its layout to convert {waiting}."}
     status = _STATUS.get(job.state, "Not finished")
-    left_alone = "The packet it waited for is no longer being reviewed." if waits else None
+    left_alone = "The document it waited for is no longer being reviewed." if waits else None
     return {
         **entry, "status": status, "can_retry": status in ("Not finished", "Rejected"),
         "problem": job.notice or (" ".join(job.messages) if status in ("Failed", "Not finished") else None) or left_alone,

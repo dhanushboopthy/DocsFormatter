@@ -73,12 +73,30 @@ def test_missing_text_is_listed_and_the_file_is_not_handed_out(folder, tmp_path,
     shutil.copy(SECOND, folder / "a.docx")
     lost = OutputReport(ok=False, errors=["2 piece(s) of the original text are missing"], missing_text=["=1+1", "Two"])
     monkeypatch.setattr("app.pipeline.validate_output", lambda *a, **k: lost)
-    monkeypatch.setattr("app.pipeline.transform", lambda *a: type("R", (), {"applied_edits": [], "skipped_ops": [], "notes": []}))
+    monkeypatch.setattr("app.pipeline.transform", lambda *a: type("R", (), {"applied_edits": [], "skipped_ops": [], "notes": [], "to_check": []}))
     assert script.main([str(folder)]) == 1
     row = report(tmp_path / "packets-checked")[0]
     assert row["Result"] == "Failed" and "missing" in row["Notes"]
     assert row["Missing text"] == "'=1+1\nTwo"  # never a formula
     assert [p.name for p in (tmp_path / "packets-checked").iterdir()] == ["report.csv"]
+
+
+def test_our_page_target_is_mentioned_here(folder, tmp_path, monkeypatch):
+    from app import pipeline
+
+    real = pipeline.validate_output
+
+    def longer(*args, **kwargs):
+        made = real(*args, **kwargs)
+        made.old_pages, made.new_pages, made.page_reduction = 41, 48, 1 - 48 / 41
+        made.adjusted.append("1 picture was made smaller.")
+        return made
+
+    monkeypatch.setattr(pipeline, "validate_output", longer)
+    shutil.copy(SECOND, folder / "a.docx")
+    script.main([str(folder)])
+    notes = report(tmp_path / "packets-checked")[0]["Notes"]
+    assert notes.startswith("Below the target of 30% fewer pages.") and "made smaller" in notes
 
 
 def test_a_crash_does_not_end_the_run(folder, tmp_path, monkeypatch):

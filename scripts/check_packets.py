@@ -118,7 +118,10 @@ def convert(packet: Path, name: str, out: Path, first_use: dict[str, str]) -> di
     for kind in ("docx", "pdf"):
         if job.result_file(kind).exists():
             shutil.copyfile(job.result_file(kind), f"{target} - converted.{kind}")
-    return {**row, "Result": "Passed", "Notes": " ".join(report["warnings"])}
+    notes = [*report["warnings"], *report["adjusted"]]
+    if report.get("old_pages") and report["page_reduction"] < settings.page_reduction_target:
+        notes.insert(0, f"Below the target of {settings.page_reduction_target:.0%} fewer pages.")
+    return {**row, "Result": "Passed", "Notes": " ".join(notes)}
 
 
 def _finished_pages(path: Path | None, work: Path) -> int | str:

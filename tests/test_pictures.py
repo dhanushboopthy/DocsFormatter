@@ -88,7 +88,7 @@ def test_pictures_are_the_same_in_the_result(body, expected, pictures):
     job, source, _ = pictures(body)
     assert shown(job.result_file("docx")) == expected
     assert signature(source) == signature(job.result_file("docx")) != []
-    assert not job.report["warnings"]
+    assert not job.report["warnings"] and not job.report["adjusted"]
 
 
 def test_one_picture_used_twice_is_stored_once_and_the_templates_own_stay(pictures, skin_parts):
@@ -156,7 +156,7 @@ def test_a_picture_wider_than_the_page_is_made_to_fit(make, pictures):
     (width, height), small = sizes(body)
     assert width == pytest.approx(text_width(body), abs=0.02) and height == pytest.approx(width / 2, abs=0.02)
     assert small == (1.5, 1.0)
-    assert any("1 picture was larger than the page" in w for w in job.report["warnings"])
+    assert any("1 picture was larger than the page" in w for w in job.report["adjusted"]) and not job.report["warnings"]
 
 
 def test_a_picture_taller_than_the_page_is_made_to_fit(pictures):
@@ -170,7 +170,7 @@ def test_an_old_style_picture_is_made_to_fit(pictures):
     style = body.find(".//v:shape", X).get("style")
     width, height = (float(x.split(":")[1].removesuffix("pt")) for x in style.split(";"))
     assert width == pytest.approx(text_width(body) * 72, abs=1) and height == pytest.approx(width / 2, abs=1)
-    assert job.report["warnings"]
+    assert job.report["adjusted"]
 
 
 def test_pictures_side_by_side_fit_their_column(packet, committed_rulebook, skin_parts):  # noqa: F811
@@ -201,7 +201,7 @@ def test_a_picture_fixed_to_its_page_moves_to_its_paragraph(pictures):
     place = body.find(".//wp:positionV", X)
     assert place.get("relativeFrom") == "paragraph" and [(etree.QName(e).localname, e.text) for e in place] == [("posOffset", "0")]
     assert body.find(".//wp:wrapSquare", X).get("wrapText") == "left"
-    assert any("1 picture was fixed to a place on the page" in w for w in job.report["warnings"])
+    assert any("1 picture was fixed to a place on the page" in w for w in job.report["adjusted"])
 
 
 def test_a_floating_picture_stays_inside_the_text(pictures):

@@ -1,6 +1,6 @@
 // Admin page: people and saved layouts. All server text goes in via textContent, never innerHTML.
 
-import { $, api, postJson, show, showPerson } from "./api.js";
+import { $, api, badge, postJson, show, showPerson } from "./api.js";
 
 const NOBODY = "Someone without an account";  // decided while sign-in was off
 
@@ -38,7 +38,7 @@ function button(text, label, onClick) {
 
 function row(cells, buttons) {
   const tr = document.createElement("tr");
-  for (const text of cells) tr.insertCell().textContent = text;
+  for (const cell of cells) tr.insertCell().append(...[cell].flat());  // text, or a badge and text
   const last = tr.insertCell();
   last.className = "row-actions";
   last.append(...buttons);
@@ -63,7 +63,7 @@ function personRow(p) {
       ? button("Enable", `Enable ${p.name}`, () => change(() => postJson(url, { disabled: false }), `${p.name} can sign in again.`))
       : button("Disable", `Disable ${p.name}`, () => change(() => postJson(url, { disabled: true }), `${p.name} is signed out and can no longer sign in.`)),
   ];
-  return row([p.name + (p.is_you ? " (you)" : ""), p.email, state + (p.is_admin ? ", admin" : "")], buttons);
+  return row([p.name + (p.is_you ? " (you)" : ""), p.email, [badge(state), p.is_admin ? " Admin" : ""]], buttons);
 }
 
 const day = (at) => new Date(at * 1000).toLocaleDateString();
@@ -73,7 +73,7 @@ function layoutRow(x) {
   const flip = () => change(() => postJson(`/api/admin/layouts/${x.id}`, { on: !x.on }), x.on ? `${x.id} is switched off.` : `${x.id} is in use again.`);
   const buttons = [button(x.on ? "Switch off" : "Switch on", `Switch ${x.on ? "off" : "on"} ${x.id}`, flip)];
   if (x.versions > 1) buttons.unshift(button("Versions", `Versions of ${x.id}`, () => openVersions(x)));
-  return row([`${x.id} (version ${x.version})`, x.contents, approvedBy(x), x.on ? "In use" : "Off"], buttons);
+  return row([`${x.id} (version ${x.version})`, x.contents, approvedBy(x), badge(x.on ? "In use" : "Off")], buttons);
 }
 
 let opened = null;  // the layout whose versions are shown

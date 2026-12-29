@@ -70,7 +70,8 @@ class BodyResult:
     applied_edits: list[str]  # allowed-edit ops that really changed content (used by validate_out)
     skipped_ops: list[str]    # ids of rules whose op is not supported yet
     other_parts: dict[str, bytes]  # the packet's pictures and notes, and the skin's parts that list them
-    notes: list[str]          # what a person should look at in the result
+    notes: list[str]          # what was changed to make it fit
+    to_check: list[str]       # what a person should look at in the result
 
 
 @dataclass
@@ -79,6 +80,7 @@ class TransformResult:
     applied_edits: list[str]
     skipped_ops: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    to_check: list[str] = field(default_factory=list)
 
 
 # ---- text replacement across runs ------------------------------------------------------------
@@ -517,7 +519,7 @@ def build_body(input_docx: Path, rulebook: dict, skin_parts: dict[str, bytes]) -
         remarks.append(("1 table was" if narrowed == 1 else f"{narrowed} tables were") + " wider than the page, and made narrower to fit.")
     return BodyResult(document_xml=xml, numbering_xml=ctx.carrier.xml(), applied_edits=applied, skipped_ops=ctx.skipped,
                       other_parts={n: data for n, data in parts.items() if data is not skin_parts.get(n)} | pictures.parts(),
-                      notes=remarks)
+                      notes=remarks, to_check=pictures.to_check())
 
 
 def transform(input_docx: Path, rulebook: dict, form: FormValues, skin: Path, dest: Path) -> TransformResult:
@@ -528,4 +530,5 @@ def transform(input_docx: Path, rulebook: dict, form: FormValues, skin: Path, de
     parts[NUMBERING_PART] = body.numbering_xml
     parts.update(body.other_parts)
     write_package(parts, dest)
-    return TransformResult(output_path=dest, applied_edits=body.applied_edits, skipped_ops=body.skipped_ops, notes=body.notes)
+    return TransformResult(output_path=dest, applied_edits=body.applied_edits, skipped_ops=body.skipped_ops, notes=body.notes,
+                           to_check=body.to_check)

@@ -3,18 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Manage - ELA Packet Formatter</title>
+  <title>Manage - Document Formatter</title>
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
   <header class="appbar">
-    <img src="/static/icon.svg" alt="" width="24" height="24">
-    <h1>ELA Packet Formatter</h1>
-    <a class="button appbar-action" href="/">Back to packets</a>
+    <img src="/static/icon.svg" alt="" width="28" height="28">
+    <h1>Document Formatter</h1>
+    <nav class="tabs" aria-label="Main">
+      <a href="/">Documents</a>
+      <a id="manage" href="/admin" aria-current="page">Manage</a>
+    </nav>
     <div id="account" class="account" hidden>
+      <span id="avatar" class="avatar" aria-hidden="true"></span>
       <span id="person"></span>
-      <button id="sign-out" type="button" class="appbar-action">Sign out</button>
+      <button id="sign-out" type="button" class="quiet">Sign out</button>
     </div>
   </header>
 
@@ -23,7 +27,7 @@
 
     <section class="card">
       <h2>People</h2>
-      <p class="lead">Each person sees only their own packets. Saved layouts are shared by everyone.</p>
+      <p class="lead">Each person sees only their own documents. Saved layouts are shared by everyone.</p>
       <div id="temporary" class="callout" role="status" hidden>
         <p>Temporary password for <strong id="temporary-for"></strong>: <code id="temporary-password"></code><br>
           Pass it on now, as it is not shown again. They choose their own when they first sign in.</p>
@@ -48,8 +52,8 @@
 
     <section class="card">
       <h2>Saved layouts</h2>
-      <p class="lead">Packets with a saved layout convert without a review. Switch one off if it gives poor results:
-        the next packet with that layout is reviewed as new.</p>
+      <p class="lead">Documents with a saved layout convert without a review. Switch one off if it gives poor results:
+        the next document with that layout is reviewed as new.</p>
       <div class="scroll">
         <table>
           <thead><tr><th>Layout</th><th>Contains</th><th>Approved by</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead>
@@ -59,8 +63,8 @@
       <p id="no-layouts" class="hint" hidden>No saved layouts yet. One appears here when someone saves a new layout.</p>
       <div id="versions-of" hidden>
         <h3 id="versions-title" tabindex="-1"></h3>
-        <p class="lead">Going back changes how the next packets are converted. Finished packets stay as they are, and no
-          version is deleted.</p>
+        <p class="lead">Going back changes how the next documents are converted. Finished documents stay as they are, and
+          no version is deleted.</p>
         <div class="scroll">
           <table>
             <thead><tr><th>Version</th><th>Approved by</th><th>What is different</th><th><span class="sr-only">Actions</span></th></tr></thead>

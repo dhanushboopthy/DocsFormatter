@@ -70,10 +70,10 @@ def test_text_of_the_packet_cannot_add_anything_to_the_page(old_sample):
     dana = person()
     job = load_job(settings.jobs_dir, upload(dana, old_sample)["id"])
     job.file_name, job.form["subject"], job.rulebook_id = f"{evil}.docx", evil, evil
-    job.report.update(warnings=[evil], missing_text=[evil], changes=[{"before": evil, "after": evil}],
+    job.report.update(warnings=[evil], adjusted=[evil], missing_text=[evil], changes=[{"before": evil, "after": evil}],
                       checks=[{"name": evil, "ok": True, "detail": evil}])
     page = report_page.render(job)
-    assert "<script" not in page and page.count("&lt;script&gt;") == 9
+    assert "<script" not in page and page.count("&lt;script&gt;") == 10
     assert "default-src 'none'" in page  # and nothing would be loaded or run
 
 

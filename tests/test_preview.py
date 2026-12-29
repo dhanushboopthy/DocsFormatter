@@ -57,7 +57,7 @@ def test_boxes_show_counts_and_the_rules_that_apply(old_sample, committed_rulebo
 
 def test_shows_the_rulebook_version(old_sample, committed_rulebook):
     committed_rulebook["version"] = 3
-    assert "v3" in visible_text(render_preview_html(committed_rulebook, metadata_for(old_sample), FORM))
+    assert "version 3" in visible_text(render_preview_html(committed_rulebook, metadata_for(old_sample), FORM))
 
 
 def test_changing_the_rulebook_changes_the_preview(old_sample, committed_rulebook):
