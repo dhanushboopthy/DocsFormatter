@@ -23,7 +23,9 @@ not to harden it.
 **Added since, for client demos** (this overrides the table and later "not handled" notes): upload and unpacked
 size limits, entry-count limit, no XML entities or DOCTYPEs, deletion of jobs after `JOB_TTL_HOURS`, and a
 container image. **Added for production:** individual accounts, an admin page and packet history in SQLite (see
-Accounts in the README). Still out: AI backoff, concurrent edits of one job.
+Accounts in the README), and a line of work (`app/worker.py`): a request answers at once with `working` set, the
+page asks again until it is null, one action at a time per packet, and after a crash or restart the packet goes back
+to how it was, with a `notice`. A busy AI service is asked once more.
 
 Build order is in [POC_STORY.md](POC_STORY.md) (8 pieces, test-first, one commit each).
 

@@ -5,7 +5,7 @@
 import { $, api, postJson, request, show, showPerson } from "./api.js";
 
 const OUTPUT_STATES = ["OUTPUT_VALIDATED", "DELIVERED"];
-const WORKING_STATES = ["RULEBOOK_DRAFTING", "PREVIEW_APPROVED", "TRANSFORMED"];
+const RETRY_STATES = ["VALIDATED", "FINGERPRINTED"];  // uploaded, but neither planned nor converted
 const GONE = "That packet is no longer on the server. Please upload it again.";
 const form = $("upload-form");
 
@@ -107,22 +107,24 @@ async function render(next) {
   const pending = job.state === "PREVIEW_PENDING";
   const output = OUTPUT_STATES.includes(job.state);
   const draft = Boolean(job.rulebook) && job.rulebook.status === "draft";
+  const canRetry = RETRY_STATES.includes(job.state) && !job.rulebook;
 
   show("step-upload", !pending && !output);
   show("step-preview", pending);
   show("step-output", output);
   show("step-chat", draft && (pending || output));
-  show("retry", job.state === "FINGERPRINTED" && !job.rulebook);
+  show("retry", canRetry);
   show("save-layout", output && draft);
   show("start-over", pending || output);
   show("saved-note", justSaved);
   if (justSaved) $("saved-note").textContent = job.messages[job.messages.length - 1] || "This layout is saved.";
   renderSteps(output ? "nav-result" : pending ? "nav-review" : "nav-upload");
   // Kept in the address, so a refresh returns to this packet instead of losing it.
-  history.replaceState(null, "", pending || output ? `#${job.id}` : location.pathname);
+  history.replaceState(null, "", pending || output || canRetry ? `#${job.id}` : location.pathname);
 
-  const failed = job.state === "FAILED" || job.state === "FINGERPRINTED";
-  setStatus(failed ? job.messages.join(" ") : "", failed);
+  const failed = job.state === "FAILED" || canRetry;
+  const problem = job.notice || (failed ? job.messages.join(" ") : "");
+  setStatus(problem, Boolean(problem));
 
   renderChat();
   if (pending) await renderPreview();
@@ -133,10 +135,31 @@ async function render(next) {
 
 const statusError = (message) => setStatus(message, true);
 
+// The server answers at once and works on the packet in line. Ask again until it is done; its id is in the
+// address from the start, so a refresh meanwhile comes back here.
+async function whenDone(next) {
+  let current = next;
+  for (let failures = 0, wait = 300; current.working; wait = Math.min(wait * 1.5, 1500)) {
+    history.replaceState(null, "", `#${current.id}`);
+    // Only after a while: a free place is usually found at once.
+    if (current.working === "waiting" && wait > 600) setStatus("Waiting for other packets to finish first.");
+    else if ($("upload-status").textContent.startsWith("Waiting")) setStatus("Working on your packet.");
+    await new Promise((done) => { setTimeout(done, wait); });
+    try {
+      current = await api(`/api/jobs/${current.id}`);
+      failures = 0;
+    } catch (err) {
+      failures += 1;  // the connection may drop for a moment: the work goes on without us
+      if (err.status === 401 || err.status === 404 || failures === 10) throw err;
+    }
+  }
+  return current;
+}
+
 async function run(action, onError = statusError) {
   busy(true);
   try {
-    await render(await action());
+    await render(await whenDone(await action()));
     return true;
   } catch (err) {
     onError(err.message, err.status);
@@ -206,7 +229,10 @@ $("chat-form").addEventListener("submit", async (e) => {
     () => post("chat", { message }),
     (m) => { setStatus(""); $("chat-error").textContent = m; },
   );
-  if (sent) $("chat-input").value = "";
+  if (sent && job.notice) {  // said beside the message it is about
+    $("chat-error").textContent = job.notice;
+    setStatus("");
+  } else if (sent) $("chat-input").value = "";
 });
 
 // Ask for the packet first: a plain link to a deleted one would replace this page with the raw error.
@@ -320,23 +346,15 @@ async function loadOptions() {
   syncSummary();
 }
 
-// The packet once nothing is running on it any more. Gives up after three minutes, which is longer than
-// the time limits of the AI and LibreOffice: by then the server was restarted halfway.
-async function whenSettled(id) {
-  for (const end = Date.now() + 180_000; Date.now() < end;) {
-    const found = await api(`/api/jobs/${id}`);
-    if (!WORKING_STATES.includes(found.state)) return found;
-    setStatus("Your packet is still being converted. The result will show here.");
-    await new Promise((done) => { setTimeout(done, 1500); });
-  }
-  throw new Error("This packet did not finish converting. Please upload it again.");
-}
-
 async function resume() {
   const id = location.hash.slice(1);
   if (!/^[0-9a-f]{32}$/.test(id)) return;
   show("step-upload", false);
-  await run(() => whenSettled(id), (message, status) => {
+  await run(async () => {
+    const found = await api(`/api/jobs/${id}`);
+    if (found.working) setStatus("Your packet is still being converted. The result will show here.");
+    return found;
+  }, (message, status) => {
     show("step-upload", true);
     if (status === 404) history.replaceState(null, "", location.pathname);  // otherwise a refresh can still work
     setStatus(status === 404 ? GONE : message, true);

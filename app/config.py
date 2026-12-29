@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     max_xml_mb: int = 10  # all XML parts together; the client's sample packet has 0.2 MB
     max_zip_entries: int = 500
     lo_timeout_s: int = 60
+    lo_memory_mb: int = 2048  # per LibreOffice run; 0 = no limit
+    workers: int = 2  # packets worked on at once; each runs LibreOffice twice side by side
     check_pages: bool = True  # run LibreOffice for the "opens" check and page counts
 
     font_min_pt: float = 11.0

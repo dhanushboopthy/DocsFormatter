@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import time
 
+from app import worker
 from app.config import settings
 from app.db import connect
 from app.jobs import Job, State, load_job
@@ -17,8 +18,8 @@ _STATUS = {
     State.OUTPUT_VALIDATED: "Ready",
     State.DELIVERED: "Ready",
     State.FAILED: "Failed",
-    State.FINGERPRINTED: "Not finished",
 }
+_WORKING = {worker.WAITING: "Waiting", worker.WORKING: "Converting"}
 
 
 def record(job: Job) -> None:
@@ -35,6 +36,7 @@ def recent(user_id: int | None) -> list[dict]:
                           (user_id, SHOWN)).fetchall()
     found = []
     for row in rows:
+        working = worker.status(row["job_id"])
         try:
             state = load_job(settings.jobs_dir, row["job_id"]).state
         except (FileNotFoundError, ValueError):
@@ -42,7 +44,7 @@ def recent(user_id: int | None) -> list[dict]:
         found.append({
             "id": row["job_id"], "file_name": row["file_name"], "level": row["level"], "subject": row["subject"],
             "week": row["week"], "created_at": row["created_at"], "available": state is not None,
-            "status": _STATUS.get(state, "Converting") if state else "Files deleted",
+            "status": _WORKING.get(working) or _STATUS.get(state, "Not finished") if state else "Files deleted",
         })
     return found
 

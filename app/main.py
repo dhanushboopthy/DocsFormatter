@@ -1,7 +1,7 @@
 """FastAPI app. Routes mirror docs/DESIGN.md section 10.
 
 Errors: 422 bad form values or an AI refusal, 400 bad upload, 409 action not allowed in this state,
-404 unknown job. Processing runs inside the request (quick POC); the UI shows progress.
+404 unknown job. A request only gets the work in line (app/worker.py); the page asks for the job until it is done.
 """
 
 from __future__ import annotations
@@ -20,10 +20,9 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import account_routes, accounts, packets, pipeline, subjects, weeks
-from app.ai_client import AiError
+from app import account_routes, accounts, packets, pipeline, subjects, weeks, worker
 from app.config import settings
-from app.jobs import Job, State, create_job, delete_job, load_job, purge_old, save_job
+from app.jobs import Job, State, create_job, delete_job, purge_old, save_job
 from app.security import guard
 from app.watermark import MODES as WATERMARK_MODES
 from app.watermark import ImageInfo, check_complete, image_info
@@ -47,9 +46,11 @@ async def _purge_forever() -> None:
 
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
+    await asyncio.to_thread(worker.start)
     task = asyncio.create_task(_purge_forever())
     yield
     task.cancel()
+    worker.stop()
 
 
 app = FastAPI(title="ELA Packet Formatter", version="0.1.0", lifespan=_lifespan)
@@ -81,7 +82,7 @@ def own_job(job_id: str, request: Request) -> Job:
     """The job in the path. Every route with a job id must get it from here: someone else's job answers
     like one that does not exist."""
     try:
-        job = load_job(settings.jobs_dir, job_id)
+        job = worker.load(job_id)
         if settings.sign_in and job.owner != request.state.user.id:
             raise FileNotFoundError(job_id)
         os.utime(job.dir / "job.json")  # retention counts from the last use, and this is one
@@ -94,11 +95,13 @@ OwnJob = Annotated[Job, Depends(own_job)]
 
 
 def _job_response(job: Job) -> dict:
-    servable = job.state in SERVABLE
+    servable = job.state in SERVABLE and not job.working
     base = f"/api/jobs/{job.id}"
     return {
         "id": job.id,
         "state": job.state.value,
+        "working": job.working,  # "waiting", "working" or null
+        "notice": job.notice,
         "messages": job.messages,
         "report": job.report or None,
         "rulebook": (
@@ -204,8 +207,9 @@ def create_job_route(
         input_path = job.dir / ("input" + Path(file.filename or "").suffix.lower())
         with open(input_path, "wb") as out:
             shutil.copyfileobj(file.file, out)
-        pipeline.run(job, input_path)
+        pipeline.accept(job, input_path)
         packets.record(job)
+        job = worker.submit(job.id, pipeline.check_process, pipeline.process)
     except pipeline.InvalidUpload as e:
         delete_job(job)  # a rejected upload is not kept
         raise HTTPException(status_code=400, detail=e.errors)
@@ -220,19 +224,21 @@ def get_job(job: OwnJob) -> dict:
     return _job_response(job)
 
 
-def _state_guard(action, job: Job):
-    """Run a pipeline action, mapping its errors to HTTP: wrong state 409, AI refusal 422."""
+def _state_guard(action, *args):
+    """Run an action, mapping its errors to HTTP: wrong state 409, bad input 422."""
     try:
-        return action(job)
+        return action(*args)
     except pipeline.StateError as e:
         raise HTTPException(status_code=409, detail=str(e))
-    except (AiError, ValueError) as e:
+    except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
 
 
+# The actions below answer at once with "working" set; the page asks for the job again until it is done.
+
 @app.post("/api/jobs/{job_id}/retry")
-def retry_draft(job: OwnJob) -> dict:
-    return _job_response(_state_guard(pipeline.retry, job))
+def retry(job: OwnJob) -> dict:
+    return _job_response(_state_guard(worker.submit, job.id, pipeline.check_process, pipeline.process))
 
 
 @app.get("/api/jobs/{job_id}/preview")
@@ -242,16 +248,20 @@ def get_preview(job: OwnJob) -> HTMLResponse:
 
 @app.post("/api/jobs/{job_id}/preview/approve")
 def approve_preview(job: OwnJob) -> dict:
-    return _job_response(_state_guard(pipeline.approve_preview, job))
+    return _job_response(_state_guard(worker.submit, job.id, pipeline.check_approve_preview, pipeline.approve_preview))
 
 
 @app.post("/api/jobs/{job_id}/chat")
 def chat(job: OwnJob, body: ChatBody) -> dict:
-    return _job_response(_state_guard(lambda j: pipeline.chat(j, body.message), job))
+    return _job_response(_state_guard(
+        worker.submit, job.id,
+        lambda j: pipeline.check_chat(j, body.message), lambda j: pipeline.chat(j, body.message)))
 
 
 @app.post("/api/jobs/{job_id}/output/approve")
 def approve_output(job: OwnJob) -> dict:
+    if job.working or worker.status(job.id):
+        raise HTTPException(status_code=409, detail="This packet is being updated. Please wait for the new result.")
     return _job_response(_state_guard(pipeline.approve_output, job))
 
 
@@ -261,7 +271,7 @@ def _download(job: Job, filename: str, media_type: str) -> FileResponse:
     path = job.dir / filename
     if not path.exists():
         raise HTTPException(status_code=404, detail=f"{filename} was not produced for this job")
-    if filename.endswith(".docx") and job.state is State.OUTPUT_VALIDATED:
+    if filename.endswith(".docx") and job.state is State.OUTPUT_VALIDATED and not (job.working or worker.status(job.id)):
         job.state = State.DELIVERED
         save_job(job)
     # The PDF opens in the browser; the Word file downloads. Results can change after feedback, so no caching.

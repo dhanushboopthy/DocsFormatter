@@ -105,6 +105,7 @@ person can say whether it looks right.
 app/
   main.py            FastAPI app and routes
   security.py        The check before every request: signed in, size limit, response headers
+  worker.py          The line of packets being worked on; puts them back after a crash or restart
   accounts.py        People, passwords, sessions; also the command that adds the first admin
   account_routes.py  Sign-in, own password, "My packets" and the admin page
   packets.py         Packet history

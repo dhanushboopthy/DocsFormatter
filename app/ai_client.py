@@ -6,7 +6,7 @@ with a whitelist check and by capturing the real outgoing request.
 
 The model only proposes `layout`, `allowed_edits` and `rules`. WE build the rest of the rulebook
 (id, version, status, creator, fingerprint, skin, header/footer sources), so a model can never mark
-its own draft approved. Everything is checked by validate_rulebook. Quick POC: no retries.
+its own draft approved. Everything is checked by validate_rulebook. A busy service is asked once more.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import time
 from collections import Counter
 from urllib.parse import urlparse
 
@@ -60,6 +61,9 @@ REVISE_LABELS = (
     "The user's feedback, in their own words:",
     "Return the full revised proposal.",
 )
+
+
+RETRY_AFTER_S = 3  # a busy or unreachable service is asked once more
 
 
 class AiError(Exception):
@@ -191,13 +195,19 @@ def _call_model(user_message: str) -> str:
         # OpenRouter-only: never route to a provider that ignores JSON mode. Other services
         # (NVIDIA, Groq, ...) may reject unknown fields, so it is not sent to them.
         payload["provider"] = {"require_parameters": True}
-    try:
-        r = httpx.post(url, json=payload, headers={"Authorization": f"Bearer {settings.openrouter_api_key}"},
-                       timeout=settings.ai_timeout_s)
-    except httpx.TimeoutException as e:
-        raise AiError("The AI service timed out. Please try again.") from e
-    except httpx.HTTPError as e:
-        raise AiError(f"Could not reach the AI service ({type(e).__name__}). Please try again.") from e
+    for last_try in (False, True):
+        try:
+            r = httpx.post(url, json=payload, headers={"Authorization": f"Bearer {settings.openrouter_api_key}"},
+                           timeout=settings.ai_timeout_s)
+        except httpx.TimeoutException as e:  # not tried again: the user has waited long enough
+            raise AiError("The AI service timed out. Please try again.") from e
+        except httpx.HTTPError as e:
+            if last_try:
+                raise AiError(f"Could not reach the AI service ({type(e).__name__}). Please try again.") from e
+        else:
+            if last_try or not (r.status_code == 429 or r.status_code >= 500):
+                break
+        time.sleep(RETRY_AFTER_S)
     if r.status_code == 429:
         raise AiError("The AI service is busy (rate limit). Please try again in a minute.")
     if r.status_code >= 400:

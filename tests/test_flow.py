@@ -147,15 +147,17 @@ def test_chat_revises_the_draft_and_the_preview_changes(client, odd_docx, rb_dir
 
 def test_chat_the_mock_does_not_understand_is_refused_and_changes_nothing(client, odd_docx):
     body = upload(client, odd_docx).json()
-    r = chat(client, body["id"], "make it prettier")
-    assert r.status_code == 422 and "columns" in r.json()["detail"]
-    assert client.get(f"/api/jobs/{body['id']}").json()["rulebook"]["version"] == 1
+    refused = chat(client, body["id"], "make it prettier").json()
+    assert "columns" in refused["notice"]
+    now = client.get(f"/api/jobs/{body['id']}").json()
+    assert now["rulebook"]["version"] == 1 and now["chat"] == [] and now["state"] == "PREVIEW_PENDING"
+    assert chat(client, body["id"], "use 4 columns").json()["notice"] is None  # gone with the next action
+    assert chat(client, body["id"], "  ").status_code == 422
 
 
 def test_chat_below_the_font_floor_is_refused(client, odd_docx):
     body = upload(client, odd_docx).json()
-    r = chat(client, body["id"], "make the font 8pt")
-    assert r.status_code == 422 and "size_pt" in r.json()["detail"]
+    assert "size_pt" in chat(client, body["id"], "make the font 8pt").json()["notice"]
 
 
 def test_chat_needs_an_unknown_layout_job(client, old_sample):

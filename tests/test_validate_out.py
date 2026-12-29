@@ -239,9 +239,54 @@ needs_lo = pytest.mark.skipif(shutil.which("soffice") is None, reason="LibreOffi
 @pytest.mark.libreoffice
 @needs_lo
 def test_pdf_conversion_and_page_count(real_output, tmp_path):
-    pdf = convert_to_pdf(real_output[0], tmp_path, timeout_s=120)
+    pdf = convert_to_pdf(real_output[0], tmp_path, timeout_s=120)  # with its memory limit
     assert pdf.exists() and pdf.suffix == ".pdf"
     assert count_pdf_pages(pdf) >= 1
+
+
+@pytest.mark.libreoffice
+@needs_lo
+def test_links_inside_an_upload_are_not_opened(make_docx, tmp_path, monkeypatch):
+    """A linked picture must not make the server fetch an address, which could be inside our own network."""
+    import http.server
+    import threading
+
+    from app import validate_out
+
+    asked = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.path)
+            self.send_error(404)
+
+        do_HEAD = do_OPTIONS = do_PROPFIND = do_GET
+
+        def log_message(self, *_):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}"
+    ns = ('xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml" '
+          'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"')
+    body = (f'<w:document {ns}><w:body><w:p><w:r><w:t>Text</w:t></w:r></w:p>'
+            '<w:p><w:r><w:pict><v:shape id="a" style="width:90pt;height:90pt"><v:imagedata r:id="rId9"/></v:shape></w:pict></w:r></w:p>'
+            f'<w:p><w:fldSimple w:instr=" INCLUDEPICTURE &quot;{url}/field.png&quot; \\d "><w:r><w:t>x</w:t></w:r></w:fldSimple></w:p>'
+            "</w:body></w:document>")
+    rels = ('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId9" '
+            'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" '
+            f'Target="{url}/linked.png" TargetMode="External"/></Relationships>')
+    docx = make_docx(parts={"word/document.xml": body, "word/_rels/document.xml.rels": rels})
+    try:
+        convert_to_pdf(docx, tmp_path / "safe", timeout_s=120)
+        assert asked == []
+        monkeypatch.setattr(validate_out, "LO_SETTINGS", '<oor:items xmlns:oor="http://openoffice.org/2001/registry"/>')
+        convert_to_pdf(docx, tmp_path / "unsafe", timeout_s=120)
+        if not asked:
+            pytest.skip("this LibreOffice does not open the links even without our settings, so nothing is proven")
+    finally:
+        server.shutdown()
 
 
 @pytest.mark.libreoffice

@@ -158,14 +158,28 @@ def test_schema_failure_reports_the_validator_errors(real_mode, old_sample, comm
 
 def test_rate_limit_and_timeout_become_plain_errors(real_mode, old_sample):
     meta = metadata_for(old_sample)
+    for failure, message, tries in (
+        ({"return_value": httpx.Response(429)}, "busy", 2),
+        ({"return_value": httpx.Response(502)}, "502", 2),
+        ({"side_effect": httpx.ConnectError("down")}, "Could not reach", 2),
+        ({"return_value": httpx.Response(401)}, "401", 1),              # asking again would not help
+        ({"side_effect": httpx.ReadTimeout("slow")}, "timed out", 1),  # the user has waited long enough
+    ):
+        with respx.mock(base_url=BASE) as router:
+            route = router.post("/chat/completions").mock(**failure)
+            with pytest.raises(AiError, match=message):
+                draft_rulebook(meta)
+            assert route.call_count == tries, message
+
+
+def test_a_busy_service_is_asked_once_more(real_mode, old_sample):
+    meta = metadata_for(old_sample)
+    from app.ai_client import _mock_proposal
+
+    answer = _mock_proposal(meta)
     with respx.mock(base_url=BASE) as router:
-        router.post("/chat/completions").mock(return_value=httpx.Response(429))
-        with pytest.raises(AiError, match="busy"):
-            draft_rulebook(meta)
-    with respx.mock(base_url=BASE) as router:
-        router.post("/chat/completions").mock(side_effect=httpx.ReadTimeout("slow"))
-        with pytest.raises(AiError, match="timed out"):
-            draft_rulebook(meta)
+        router.post("/chat/completions").mock(side_effect=[httpx.Response(429), chat_reply(answer)])
+        assert draft_rulebook(meta)["rules"] == answer["rules"]
 
 
 def test_missing_api_key_is_reported(real_mode, old_sample, monkeypatch):

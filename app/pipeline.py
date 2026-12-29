@@ -10,7 +10,8 @@ An abandoned job never leaves an approved rulebook: only approve_output promotes
 from __future__ import annotations
 
 import logging
-import shutil
+import os
+import threading
 from pathlib import Path
 
 from app import subjects, weeks
@@ -25,6 +26,7 @@ from app.validate_in import validate_input
 from app.validate_out import OutputReport, validate_output
 
 log = logging.getLogger(__name__)
+_store_lock = threading.Lock()
 
 SERVABLE = (State.OUTPUT_VALIDATED, State.DELIVERED)
 
@@ -76,8 +78,9 @@ def _form_values(job: Job) -> FormValues:
 
 def _convert(job: Job, rulebook: dict) -> None:
     """Transform the saved upload with `rulebook`, validate the result, set the job state."""
-    input_path, output = _input_path(job), job.dir / "output.docx"
-    (job.dir / "output.pdf").unlink(missing_ok=True)
+    # Made beside the files of an earlier version, which are only replaced once this one has passed.
+    input_path, output = _input_path(job), job.dir / "new.docx"
+    final, final_pdf = job.dir / "output.docx", job.dir / "output.pdf"
     try:
         result = transform(input_path, rulebook, _form_values(job), settings.skin_path, output)
         _set(job, State.TRANSFORMED)
@@ -87,7 +90,8 @@ def _convert(job: Job, rulebook: dict) -> None:
         )
     except Exception:  # a crash becomes a failed job with a message, not a server error
         log.exception("conversion failed for job %s", job.id)
-        output.unlink(missing_ok=True)
+        for f in (output, final, final_pdf):
+            f.unlink(missing_ok=True)
         job.messages.append("Something went wrong while converting this packet, so there is no result to download. "
                             "Your original file is not changed.")
         _set(job, State.FAILED)
@@ -95,15 +99,18 @@ def _convert(job: Job, rulebook: dict) -> None:
 
     job.report = _report_dict(out_report)
     if out_report.ok:
-        pdf = job.dir / "work" / "new" / "output.pdf"
+        final_pdf.unlink(missing_ok=True)
+        os.replace(output, final)
+        pdf = job.dir / "work" / "new" / "new.pdf"
         if pdf.exists():
-            shutil.copyfile(pdf, job.dir / "output.pdf")
+            os.replace(pdf, final_pdf)
         _set(job, State.OUTPUT_VALIDATED)
         if job.file_name:
             weeks.record(job.file_name, job.form["week"], job.owner)
         subjects.record(job.form["subject"], job.owner)
     else:
-        output.unlink(missing_ok=True)  # a failing output is never offered
+        for f in (output, final, final_pdf):  # a failing output is never offered, nor the version before it
+            f.unlink(missing_ok=True)
         job.messages += out_report.errors
         _set(job, State.FAILED)
 
@@ -122,15 +129,25 @@ def _draft(job: Job) -> None:
     _set(job, State.PREVIEW_PENDING)
 
 
-def run(job: Job, input_path: Path) -> Job:
-    """Process an upload that is saved at `input_path` inside the job directory."""
+def accept(job: Job, input_path: Path) -> None:
+    """Check an upload that is saved at `input_path` inside the job directory. Raises InvalidUpload."""
     report = validate_input(input_path)
     if not report.ok:
         raise InvalidUpload(report.errors)
     job.input_file = input_path.name
     _set(job, State.VALIDATED)
 
-    fingerprint = build_fingerprint(extract_blocks(input_path))
+
+def check_process(job: Job) -> None:
+    if job.state not in (State.VALIDATED, State.FINGERPRINTED) or job.rulebook_id:
+        raise StateError("There is nothing to retry for this job.")
+
+
+def process(job: Job) -> Job:
+    """Convert an accepted upload, or plan its layout if it is new. Also the retry after that failed."""
+    check_process(job)
+    job.messages = []
+    fingerprint = build_fingerprint(extract_blocks(_input_path(job)))
     _set(job, State.FINGERPRINTED)
 
     rulebook = lookup_approved(fingerprint, settings.rulebooks_dir)
@@ -142,11 +159,10 @@ def run(job: Job, input_path: Path) -> Job:
     return job
 
 
-def retry(job: Job) -> Job:
-    if job.state is not State.FINGERPRINTED or job.rulebook_id:
-        raise StateError("There is nothing to retry for this job.")
-    _draft(job)
-    return job
+def run(job: Job, input_path: Path) -> Job:
+    """Both steps at once, for scripts. The app accepts in the request and processes in line (app/worker.py)."""
+    accept(job, input_path)
+    return process(job)
 
 
 def preview_html(job: Job) -> str:
@@ -155,24 +171,26 @@ def preview_html(job: Job) -> str:
     return render_preview_html(job.draft, _metadata(job), job.form)
 
 
-def chat(job: Job, message: str) -> Job:
-    """Revise the rulebook from the user's feedback. Raises AiError (job untouched) or StateError."""
-    message = message.strip()
-    if not message:
+def check_chat(job: Job, message: str) -> None:
+    if not message.strip():
         raise ValueError("Please describe what you would like changed.")
-    previewing = job.state is State.PREVIEW_PENDING
     reviewing = job.state in SERVABLE and job.rulebook_status == "draft"
-    if not (previewing or reviewing):
+    if not (job.state is State.PREVIEW_PENDING or reviewing):
         raise StateError("Feedback can only be given while previewing or reviewing a new layout.")
 
+
+def chat(job: Job, message: str) -> Job:
+    """Revise the rulebook from the user's feedback. Raises AiError (job untouched) or StateError."""
+    check_chat(job, message)
+    message = message.strip()
+    previewing = job.state is State.PREVIEW_PENDING
     current = job.draft if previewing else load(job.rulebook_id, job.rulebook_version, settings.rulebooks_dir)
     revised = revise_rulebook(_metadata(job), current, message)  # AiError leaves the job untouched
 
     if previewing:
         job.draft, job.rulebook_version = revised, revised["version"]
     else:
-        revised["version"] = next_version(revised["rulebook_id"], settings.rulebooks_dir)
-        save(revised, settings.rulebooks_dir)
+        _store(revised)
         job.rulebook_version = revised["version"]
     job.chat += [
         {"from": "user", "text": message},
@@ -184,14 +202,24 @@ def chat(job: Job, message: str) -> Job:
     return job
 
 
-def approve_preview(job: Job) -> Job:
-    """The user accepted the preview: store the draft (still a draft) and convert the real file."""
+def _store(draft: dict) -> None:
+    """Save a draft as the next version of its layout. One at a time: two people may work on the same layout."""
+    with _store_lock:
+        draft["version"] = next_version(draft["rulebook_id"], settings.rulebooks_dir)
+        save(draft, settings.rulebooks_dir)
+
+
+def check_approve_preview(job: Job) -> None:
     if job.state is not State.PREVIEW_PENDING:
         raise StateError("The preview is not waiting for approval.")
+
+
+def approve_preview(job: Job) -> Job:
+    """The user accepted the preview: store the draft (still a draft) and convert the real file."""
+    check_approve_preview(job)
     _set(job, State.PREVIEW_APPROVED)
     draft = job.draft
-    draft["version"] = next_version(draft["rulebook_id"], settings.rulebooks_dir)
-    save(draft, settings.rulebooks_dir)
+    _store(draft)
     job.rulebook_version, job.draft = draft["version"], None
     save_job(job)
     _convert(job, draft)

@@ -7,7 +7,6 @@ Needs:     pip install playwright && PLAYWRIGHT_BROWSERS_PATH=./.browsers python
 import os
 import re
 import shutil
-import socket
 import threading
 import time
 from pathlib import Path
@@ -20,7 +19,7 @@ BROWSERS = ROOT / ".browsers"
 os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(BROWSERS))
 
 pytest.importorskip("playwright")
-from playwright.sync_api import expect, sync_playwright  # noqa: E402
+from playwright.sync_api import expect  # noqa: E402
 
 from app.ai_client import AiError  # noqa: E402
 from app.ai_client import draft_rulebook as real_draft  # noqa: E402
@@ -34,55 +33,7 @@ expect.set_options(timeout=8000)
 CONVERT = "#upload-form button[type=submit]"
 
 
-# ---- fixtures: the real app on a free port, a browser, a page ------------------------------------
-
-@pytest.fixture
-def server(tmp_path, skin_path, monkeypatch):
-    import uvicorn
-
-    from app.config import settings
-    from app.main import app
-
-    rb_dir = tmp_path / "rulebooks"
-    rb_dir.mkdir()
-    shutil.copy(ROOT / "rulebooks" / "ela_prefix_spelling.v1.json", rb_dir)
-    monkeypatch.setattr(settings, "jobs_dir", tmp_path / "jobs")
-    monkeypatch.setattr(settings, "rulebooks_dir", rb_dir)
-    monkeypatch.setattr(settings, "skin_path", skin_path)
-    monkeypatch.setattr(settings, "check_pages", False)
-    monkeypatch.setattr(settings, "ai_mock", True)
-
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
-    thread = threading.Thread(target=srv.run, daemon=True)
-    thread.start()
-    deadline = time.time() + 10
-    while not srv.started and time.time() < deadline:
-        time.sleep(0.02)
-    assert srv.started, "server did not start"
-    yield f"http://127.0.0.1:{port}"
-    srv.should_exit = True
-    thread.join(5)
-
-
-@pytest.fixture(scope="session")
-def browser():
-    with sync_playwright() as p:
-        b = p.chromium.launch(args=["--no-sandbox"])
-        yield b
-        b.close()
-
-
-@pytest.fixture
-def page(browser, server):
-    context = browser.new_context(accept_downloads=True)
-    pg = context.new_page()
-    pg.goto(server)
-    yield pg
-    context.close()
-
+# The fixtures (server, browser, page) are in conftest.py.
 
 def upload(page, path, level="D", week="1", subject=None):
     page.set_input_files("input[name=file]", str(path))
@@ -400,22 +351,48 @@ def test_a_link_to_a_deleted_packet_is_explained(page, server):
     expect(page.locator("#step-upload")).to_be_visible()
 
 
-def test_a_refresh_during_a_conversion_waits_for_the_result(page):
-    from app.config import settings
-    from app.jobs import State, load_job, save_job
+@pytest.fixture
+def held(monkeypatch):
+    """Conversions stop before their last check until .set() is called, as while LibreOffice runs."""
+    from app import pipeline
 
-    reach_preview(page)
-    page.click("#approve-preview")
-    expect(page.locator("#step-output")).to_be_visible()
-    job = load_job(settings.jobs_dir, page.evaluate("location.hash.slice(1)"))
-    finished, job.state = job.state, State.TRANSFORMED  # as it is while LibreOffice runs
-    save_job(job)
+    go, real = threading.Event(), pipeline.validate_output
+
+    def wait(*args, **kwargs):
+        go.wait(20)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(pipeline, "validate_output", wait)
+    yield go
+    go.set()
+
+
+def test_a_refresh_during_the_first_conversion_waits_for_the_result(page, old_sample, held):
+    upload(page, old_sample)
+    page.wait_for_function("location.hash.length > 30")
     page.reload()
     expect(page.locator("#upload-status")).to_contain_text("still being converted")
     expect(page.locator("#step-upload")).to_be_hidden()
-    job.state = finished
-    save_job(job)
+    held.set()
     expect(page.locator("#step-output")).to_be_visible()
+
+
+def test_a_refresh_after_approving_or_feedback_waits_for_the_result(page, held):
+    reach_preview(page)
+    page.click("#approve-preview")
+    expect(page.locator("#upload-status")).to_contain_text("Converting")
+    page.reload()
+    expect(page.locator("#upload-status")).to_contain_text("still being converted")
+    held.set()
+    expect(page.locator("#step-output")).to_be_visible()
+
+    held.clear()
+    chat(page, "use 3 columns")
+    expect(page.locator("#upload-status")).to_contain_text("Updating")
+    page.reload()
+    expect(page.locator("#upload-status")).to_contain_text("still being converted")
+    held.set()
+    expect(page.locator("#chat-log li").nth(1)).to_contain_text("version 2")
 
 
 def test_a_server_error_on_refresh_keeps_the_link_to_the_packet(page):
@@ -448,15 +425,14 @@ def test_downloading_a_deleted_packet_is_explained_in_the_page(page, old_sample)
     expect(page.locator("#upload-status")).to_contain_text("no longer on the server")
 
 
-def test_downloading_while_the_packet_is_being_updated_is_explained(page, old_sample):
-    from app.config import settings
-    from app.jobs import State, load_job, save_job
-
-    upload(page, old_sample)
+def test_downloading_while_the_packet_is_being_updated_is_explained(page, held):
+    held.set()
+    reach_preview(page)
+    page.click("#approve-preview")
     expect(page.locator("#step-output")).to_be_visible()
-    job = load_job(settings.jobs_dir, page.evaluate("location.hash.slice(1)"))
-    job.state = State.TRANSFORMED
-    save_job(job)
+    held.clear()
+    chat(page, "use 3 columns")
+    expect(page.locator("#upload-status")).to_contain_text("Updating")
     page.click("#download-docx")
     expect(page.locator("#upload-status")).to_contain_text("being updated")
 
@@ -482,7 +458,7 @@ def test_page_counts_and_the_pdf_are_shown_with_the_result(page, old_sample, mon
         report = real(input_docx, output_docx, edits, rulebook, form, work_dir, **kwargs)
         report.old_pages, report.new_pages, report.page_reduction = 14, 7, 0.5
         (work_dir / "new").mkdir(parents=True)
-        (work_dir / "new" / "output.pdf").write_bytes(b"%PDF-1.4")
+        (work_dir / "new" / "new.pdf").write_bytes(b"%PDF-1.4")
         return report
 
     monkeypatch.setattr(pipeline, "validate_output", with_pages)

@@ -37,10 +37,13 @@ def body_xml(text: str = "Hello") -> str:
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
     """No test touches the real var/ folder. Sign-in is off except in the tests about accounts, and
-    password hashing, slow on purpose, is made quick."""
-    from app import accounts
+    password hashing, slow on purpose, is made quick. Work is done inside the request, except in the
+    browser tests and test_worker.py."""
+    from app import accounts, ai_client, worker
     from app.config import settings
 
+    monkeypatch.setattr(worker, "inline", True)
+    monkeypatch.setattr(ai_client, "RETRY_AFTER_S", 0)
     monkeypatch.setattr(accounts, "SCRYPT", {"n": 2, "r": 8, "p": 1})
     monkeypatch.setattr(settings, "jobs_dir", tmp_path / "var" / "jobs")
     monkeypatch.setattr(settings, "sign_in", False)
@@ -95,6 +98,64 @@ def skin_parts(skin_path) -> dict[str, bytes]:
     from app.docx_parts import read_parts
 
     return read_parts(skin_path)
+
+
+# ---- browser tests: the real app on a free port, one browser, a page -------------------------------
+
+@pytest.fixture
+def server(tmp_path, skin_path, monkeypatch):
+    import shutil
+    import socket
+    import threading
+    import time
+
+    import uvicorn
+
+    from app import worker
+    from app.config import settings
+    from app.main import app
+
+    monkeypatch.setattr(worker, "inline", False)  # the real line, as on a server
+    rb_dir = tmp_path / "rulebooks"
+    rb_dir.mkdir()
+    shutil.copy(ROOT / "rulebooks" / "ela_prefix_spelling.v1.json", rb_dir)
+    monkeypatch.setattr(settings, "rulebooks_dir", rb_dir)
+    monkeypatch.setattr(settings, "skin_path", skin_path)
+    monkeypatch.setattr(settings, "check_pages", False)
+    monkeypatch.setattr(settings, "ai_mock", True)
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=srv.run, daemon=True)
+    thread.start()
+    deadline = time.time() + 10
+    while not srv.started and time.time() < deadline:
+        time.sleep(0.02)
+    assert srv.started, "server did not start"
+    yield f"http://127.0.0.1:{port}"
+    srv.should_exit = True
+    thread.join(5)
+
+
+@pytest.fixture(scope="session")
+def browser():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        b = p.chromium.launch(args=["--no-sandbox"])
+        yield b
+        b.close()
+
+
+@pytest.fixture
+def page(browser, server):
+    context = browser.new_context(accept_downloads=True)
+    pg = context.new_page()
+    pg.goto(server)
+    yield pg
+    context.close()
 
 
 @pytest.fixture(scope="session")

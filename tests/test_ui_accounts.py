@@ -6,7 +6,7 @@ import pytest
 
 pytest.importorskip("playwright")
 from playwright.sync_api import expect  # noqa: E402
-from test_ui import SECOND, browser, page, pytestmark, server, upload  # noqa: E402, F401
+from test_ui import SECOND, pytestmark, upload  # noqa: E402, F401
 
 from app import accounts  # noqa: E402
 from app.config import settings  # noqa: E402

@@ -112,10 +112,23 @@ def test_an_upload_that_crashes_the_checks_is_not_kept(client, make_docx, monkey
     def crash(*_args):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr("app.pipeline.build_fingerprint", crash)
+    monkeypatch.setattr("app.pipeline.validate_input", crash)
     with pytest.raises(RuntimeError):  # the test client re-raises what the server answers with a 500
         upload(client, make_docx())
     assert list(settings.jobs_dir.iterdir()) == []
+
+
+def test_an_upload_that_crashes_later_can_be_tried_again(client, old_sample, skin_path, monkeypatch):
+    monkeypatch.setattr(settings, "skin_path", skin_path)
+
+    def crash(*_args):
+        raise RuntimeError("/srv/private boom")
+
+    with monkeypatch.context() as broken:
+        broken.setattr("app.pipeline.build_fingerprint", crash)
+        body = upload(client, old_sample).json()
+    assert "try again" in body["notice"] and "private" not in str(body)
+    assert client.post(f"/api/jobs/{body['id']}/retry").json()["state"] == "OUTPUT_VALIDATED"
 
 
 def test_an_upload_that_cannot_be_saved_is_not_kept(client, make_docx, monkeypatch):
