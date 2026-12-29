@@ -22,7 +22,9 @@ import httpx
 
 from app.config import settings
 from app.fingerprint import Block, Fingerprint
-from app.rulebook_schema import ALLOWED_EDIT_OPS, OPS, RulebookError, floors, validate_rulebook
+from app.rulebook_schema import (
+    FONT_MAX_PT, MARGIN_MAX_IN, WORKING_EDIT_OPS, WORKING_OPS, RulebookError, floors, validate_rulebook,
+)
 
 # Paragraph style ids that may be described to the model. Free-text style names are never sent.
 ALLOWED_STYLE_IDS: tuple[str, ...] = ("Normal", "Heading1", "Heading2", "Title", "Subtitle")
@@ -40,16 +42,16 @@ else, with exactly these keys:
   "layout": {{"page": {{"size": "letter", "margins_in": {{"top","right","bottom","left"}}}},
              "body_font": {{"family": "from_skin", "size_pt": number}},
              "paragraph_spacing_pt": {{"before": number, "after": number}}, "line_spacing": number}}
-  "allowed_edits": a list of content edits the rules use, from {list(ALLOWED_EDIT_OPS)}
+  "allowed_edits": a list of content edits the rules use, from {list(WORKING_EDIT_OPS)}
   "rules": an ordered list of {{"id": str, "match": {{"role": str}}, "op": str, "args": object, "continue": bool optional}}
 Rules bind to roles from the metadata (write a repeatable role with a trailing +, for example "numbered_item+").
 The first matching rule wins unless it has "continue": true.
-Allowed ops: {list(OPS)}. Useful args: set_paragraph_style {{"style": "from_skin:Heading1"}} using only the
-available_styles; side_by_side/move_to_table {{"columns": 1-4}}; renumber {{"scheme": "1)"}};
+Allowed ops: {list(WORKING_OPS)}. Useful args: set_paragraph_style {{"style": "from_skin:Heading1"}} using only the
+available_styles; side_by_side {{"columns": 1-4}}; renumber {{"scheme": "1)"}} and no other scheme;
 drop_label {{"label_role": "directions_prefix"}}; collapse_repeated_blanks {{"from": 3, "to": 1}}.
-Hard limits: body font at least {floors()["font_min_pt"]:g} pt, every margin at least {floors()["margin_min_in"]:g} in,
+Hard limits: body font {floors()["font_min_pt"]:g} to {FONT_MAX_PT:g} pt, every margin {floors()["margin_min_in"]:g} to {MARGIN_MAX_IN:g} in,
 paragraph spacing at most 24 pt, line spacing 1.0 to 2.0. Goals: clear headings, fewer pages, nothing removed.
-Any op in {list(ALLOWED_EDIT_OPS)} must also appear in allowed_edits."""
+Any op in {list(WORKING_EDIT_OPS)} must also appear in allowed_edits."""
 
 
 # Fixed wording around the data in the user message (constants, so tests can tell them from a leak).
@@ -89,8 +91,8 @@ def build_metadata(blocks: list[Block], fp: Fingerprint) -> dict:
         "font_sizes_pt": {role: sorted(sizes) for role, sizes in font_sizes.items()},
         "styles_used": sorted(used_styles),
         "available_styles": list(ALLOWED_STYLE_IDS),
-        "allowed_ops": list(OPS),
-        "allowed_edit_ops": list(ALLOWED_EDIT_OPS),
+        "allowed_ops": list(WORKING_OPS),
+        "allowed_edit_ops": list(WORKING_EDIT_OPS),
         "floors": floors(),
         "fingerprint_hash": fp.hash,
     }
@@ -118,7 +120,15 @@ def _envelope(meta: dict, proposal: dict, *, rulebook_id: str, version: int, cre
         validate_rulebook(rulebook)
     except RulebookError as e:
         raise AiError("The AI's rulebook was not valid: " + "; ".join(e.errors)) from e
+    cannot = sorted({r["op"].replace("_", " ") for r in rulebook["rules"] if not _works(r)})
+    if cannot:
+        raise AiError(f"The AI asked for something the app cannot do yet: {', '.join(cannot)}. Please try again, or "
+                      "describe it differently.")
     return rulebook
+
+
+def _works(rule: dict) -> bool:
+    return rule["op"] in WORKING_OPS and not (rule["op"] == "renumber" and rule["args"]["scheme"] != "1)")
 
 
 def _layout_id(meta: dict) -> str:
@@ -257,5 +267,9 @@ def revise_rulebook(metadata: dict, current: dict, user_message: str) -> dict:
             f"{closing}"
         )
         proposal = _parse_json(_call_model(user))
-    return _envelope(metadata, proposal, rulebook_id=current["rulebook_id"],
-                     version=current["version"] + 1, created_by="ai+chat")
+    revised = _envelope(metadata, proposal, rulebook_id=current["rulebook_id"],
+                        version=current["version"] + 1, created_by="ai+chat")
+    if all(revised[k] == current[k] for k in ("layout", "allowed_edits", "rules")):
+        raise AiError("That did not change the layout: it may be like this already, or not possible yet. Please "
+                      "describe it differently.")
+    return revised

@@ -33,7 +33,7 @@ WATERMARK_BANDS = {
 UI_PHRASES = [
     "Structure preview: no document text is shown", "Rulebook", "Header", "Footer", *WATERMARK_BANDS.values(),
     "Page number", "Repeating group", "style", "keep with next", "columns", "drop label", "renumber",
-    "collapse blanks", "to", "page break before", "Level", "Week",
+    "collapse blanks", "to", "page break before", "Level", "Week", "Text pt", "Margins in", "top right bottom left",
 ]
 PREVIEW_WORDS = frozenset(re.findall(r"[a-z]+", " ".join([*ROLE_LABELS.values(), *UI_PHRASES, "draft approved"]).lower()))
 
@@ -71,6 +71,15 @@ def _tags(role: str, rules: list[dict]) -> list[str]:
     return tags
 
 
+def _sizes(layout: dict) -> str:
+    """For example "Text 12 pt · Margins 1 in"."""
+    size, margins = layout.get("body_font", {}).get("size_pt"), layout.get("page", {}).get("margins_in", {})
+    values = {k: f"{float(v):g}" for k, v in margins.items() if k in ("top", "right", "bottom", "left")}
+    same = len(set(values.values())) == 1
+    shown = next(iter(values.values())) + " in" if same else ", ".join(f"{k} {v} in" for k, v in values.items())
+    return " · ".join(filter(None, [size and f"Text {float(size):g} pt", values and f"Margins {shown}"]))
+
+
 def _box(label: str, tags: list[str]) -> str:
     detail = f"<span>{html.escape(' · '.join(tags))}</span>" if tags else ""
     return f'<div class="box"><b>{html.escape(label)}</b>{detail}</div>'
@@ -105,6 +114,7 @@ def render_preview_html(rulebook: dict, metadata: dict, form: dict) -> str:
         f"Rulebook v{int(rulebook['version'])} ({html.escape(str(rulebook['status']))})</div>"
         f'<div class="band">Header · Level {html.escape(str(form["level"]))} · {html.escape(subject)}</div>'
         f'<div class="band wm">{WATERMARK_BANDS.get(form.get("watermark"), WATERMARK_BANDS["default"])}</div>'
+        + f'<div class="band wm">{html.escape(_sizes(rulebook["layout"]))}</div>'
         + "".join(boxes)
         + f'<div class="band">Footer · Week {int(form["week"])} · Page number</div>'
         "</div></body></html>"

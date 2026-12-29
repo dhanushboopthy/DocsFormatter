@@ -14,6 +14,7 @@ approves it, and it is saved for all future packets with that layout.
 |---|---|
 | [docs/DESIGN.md](docs/DESIGN.md) | Requirements, decision log, architecture, flows, modules, validation, privacy, tests, build plan |
 | [docs/RULEBOOK_SPEC.md](docs/RULEBOOK_SPEC.md) | Rulebook JSON format, operation list, hard floors, allowed-edit rules |
+| [docs/WORD_FEATURES.md](docs/WORD_FEATURES.md) | What is kept, changed or refused in a packet |
 | [docs/SAMPLE_ANALYSIS.md](docs/SAMPLE_ANALYSIS.md) | Evidence from the Old vs New sample pair |
 | [docs/OPEN_QUESTIONS.md](docs/OPEN_QUESTIONS.md) | What we still need from the client |
 | [docs/REVIEW_NOTES.md](docs/REVIEW_NOTES.md) | Engineering review findings and the decisions D1 to D6 |
@@ -125,6 +126,10 @@ app/
   edits.py           The three content edits as text rules (shared by transform and validate_out)
   docx_parts.py      Open a .docx package safely, expose parts (shared by validators)
   validate_in.py     Input validation (zip, XML, encryption, macros, size)
+  features.py        What a packet has that cannot be kept yet, so that it is refused
+  numbering.py       Automatic numbers and bullets: reads them, and carries them into the result
+  styles.py          What text gets from the styles of the packet, which the result does not have
+  pictures.py        Pictures: carries them into the result, and makes them fit the page
   fingerprint.py     Structure fingerprint: ordered block roles, no text
   rulebook_schema.py Closed JSON schema and hard floors
   rulebook_store.py  JSON file store, versions, draft/approved status

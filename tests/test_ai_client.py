@@ -191,8 +191,10 @@ def test_missing_api_key_is_reported(real_mode, old_sample, monkeypatch):
 def test_revise_sends_the_current_rulebook_and_the_users_words(real_mode, old_sample, committed_rulebook):
     meta = metadata_for(old_sample)
     current = {**committed_rulebook, "version": 1, "status": "draft", "created_by": "ai"}
+    answer = json.loads(json.dumps(model_proposal(committed_rulebook)))
+    answer["layout"]["body_font"]["size_pt"] = 13
     with respx.mock(base_url=BASE) as router:
-        route = router.post("/chat/completions").mock(return_value=chat_reply(model_proposal(committed_rulebook)))
+        route = router.post("/chat/completions").mock(return_value=chat_reply(answer))
         v2 = revise_rulebook(meta, current, "put the word list in 4 columns please")
     body = json.loads(route.calls.last.request.content)
     user_message = body["messages"][1]["content"]

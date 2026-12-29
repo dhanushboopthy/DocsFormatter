@@ -15,7 +15,7 @@ import threading
 import uuid
 from pathlib import Path
 
-from app import batches, subjects, weeks
+from app import batches, features, subjects, weeks
 from app.ai_client import AiError, build_metadata, draft_rulebook, revise_rulebook
 from app.config import settings
 from app.fingerprint import build_fingerprint, extract_blocks
@@ -89,6 +89,10 @@ def _convert(job: Job, rulebook: dict) -> None:
             input_path, output, result.applied_edits, rulebook, job.form, job.dir / "work",
             with_pages=settings.check_pages,
         )
+        out_report.warnings += result.notes
+        if result.skipped_ops:
+            out_report.warnings.append(f"{len(result.skipped_ops)} formatting rule(s) of this saved layout cannot be "
+                                       "carried out yet, so the result may look different from what was planned.")
     except Exception:  # a crash becomes a failed job with a message, not a server error
         log.exception("conversion failed for job %s", job.id)
         job.result = None
@@ -144,6 +148,8 @@ def accept(job: Job, input_path: Path) -> None:
     report = validate_input(input_path)
     if not report.ok:
         raise InvalidUpload(report.errors)
+    if found := features.cannot_keep(input_path):
+        raise InvalidUpload([features.refusal(found)])
     job.input_file = input_path.name
     _set(job, State.VALIDATED)
 

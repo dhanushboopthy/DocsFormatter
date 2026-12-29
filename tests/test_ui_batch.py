@@ -114,8 +114,9 @@ def test_a_packet_left_behind_does_not_take_over_the_screen(page, files, held): 
     assert page.evaluate("location.hash").startswith("#batch-")
     expect(page.locator("#start-over")).to_be_enabled()
 
-    first = page.locator("#batch-list li").nth(0)
-    expect(first).to_contain_text("Save its layout to convert the packet that waits for it")
+    # Either file may have come first and be the one to review.
+    first = page.locator("#batch-list li", has_text="Save its layout to convert the packet that waits for it")
+    expect(first).to_have_count(1)
     first.get_by_role("button", name="Review").click()
     expect(page.locator("#save-layout")).to_contain_text("waiting for this layout")
 

@@ -19,9 +19,13 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from lxml import etree
+
+from app import pictures
 from app.config import settings
 from app.docx_parts import NS, R_NS, W_NS, DocxError, open_package
 from app.edits import DEFAULT_COLLAPSE, apply_edits
+from app.numbering import signature
 from app.watermark import find_watermarks
 
 W = "{%s}" % W_NS
@@ -82,6 +86,11 @@ def check_package(docx: Path) -> list[str]:
         names = set(pkg.names)
         for name, root in roots.items():
             if not name.endswith(".rels"):
+                # A picture or link whose target was left behind: Word shows an empty box, or refuses the file.
+                rels = roots.get(posixpath.join(posixpath.dirname(name), "_rels", posixpath.basename(name) + ".rels"))
+                known = {rel.get("Id") for rel in rels} if rels is not None else set()
+                used = {v for el in root.iter(etree.Element) for k, v in el.attrib.items() if k.startswith("{%s}" % R_NS)}
+                errs += [f"{name} refers to {rid}, which is not in the file" for rid in sorted(used - known - {""})]
                 continue
             source_dir = "" if name == "_rels/.rels" else posixpath.dirname(posixpath.dirname(name))
             for rel in root:
@@ -180,17 +189,45 @@ def _norm(text: str) -> str:
     return " ".join(text.split())
 
 
+def _expected(input_docx: Path, applied_edits: list[str], rulebook: dict) -> list[tuple[str, list[str]]]:
+    """Each Old line with text, and the forms the declared edits may have given it."""
+    collapse = _collapse_args(rulebook)
+    subsets = [list(c) for r in range(len(applied_edits) + 1) for c in itertools.combinations(applied_edits, r)]
+    return [(text, list(dict.fromkeys(_norm(apply_edits(text, s, collapse)) for s in subsets)))
+            for text in _paragraph_texts(input_docx) if text.strip()]
+
+
+def check_order(input_docx: Path, output_docx: Path, applied_edits: list[str], rulebook: dict) -> list[str]:
+    """The output has the Old lines in the same order, each once, and no others."""
+    expected = _expected(input_docx, applied_edits, rulebook)
+    found = [line for t in _paragraph_texts(output_docx) if (line := _norm(t))]
+    if len(found) > len(expected):
+        return [f"the output has {len(found) - len(expected)} line(s) of text that are not in the original"]
+    if any(line not in variants for line, (_, variants) in zip(found, expected)):
+        return ["the text of the output is not in the same order as the original"]
+    return []
+
+
+def check_lists(input_docx: Path, output_docx: Path) -> list[str]:
+    """Every automatic number and bullet is there, of the same kind, level and list, and there are no new ones."""
+    if signature(input_docx) != signature(output_docx):
+        return ["the automatic numbers or bullets of the output are not the same as in the original"]
+    return []
+
+
+def check_pictures(input_docx: Path, output_docx: Path) -> list[str]:
+    """Every picture is there, unchanged and in the same order."""
+    if pictures.signature(input_docx) != pictures.signature(output_docx):
+        return ["the pictures of the output are not the same as in the original"]
+    return []
+
+
 def missing_old_text(input_docx: Path, output_docx: Path, applied_edits: list[str], rulebook: dict) -> list[str]:
     """Old paragraphs/cells that are neither in the output verbatim nor explained by a declared edit.
-    Each output line can account for one Old line. Reading order is not checked."""
-    collapse = _collapse_args(rulebook)
+    Each output line can account for one Old line. For the reading order see check_order."""
     remaining = Counter(_norm(t) for t in _paragraph_texts(output_docx))
-    subsets = [list(c) for r in range(len(applied_edits) + 1) for c in itertools.combinations(applied_edits, r)]
     missing: list[str] = []
-    for text in _paragraph_texts(input_docx):
-        if not text.strip():
-            continue
-        variants = list(dict.fromkeys(_norm(apply_edits(text, s, collapse)) for s in subsets))
+    for text, variants in _expected(input_docx, applied_edits, rulebook):
         for v in variants:
             if remaining[v] > 0:
                 remaining[v] -= 1
@@ -295,6 +332,10 @@ def validate_output(input_docx: Path, output_docx: Path, applied_edits: list[str
         report.missing_text = missing_old_text(input_docx, output_docx, applied_edits, rulebook)
         if report.missing_text:
             report.errors.append(f"{len(report.missing_text)} piece(s) of the original text are missing from the output")
+        else:
+            report.errors += check_order(input_docx, output_docx, applied_edits, rulebook)
+        report.errors += check_lists(input_docx, output_docx)
+        report.errors += check_pictures(input_docx, output_docx)
     if not report.errors and with_pages:
         _add_pages(report, input_docx, output_docx, work_dir)
     report.ok = not report.errors

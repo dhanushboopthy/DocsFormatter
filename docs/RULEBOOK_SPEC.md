@@ -56,7 +56,10 @@ Revisions are new files. Nothing is overwritten.
 
 ## 3. Operations (closed set)
 
-An unknown `op` is a schema error. Initial set (to be refined with more samples):
+An unknown `op` is a schema error. Only some of them work so far (`WORKING_OPS` in `app/rulebook_schema.py`):
+`set_paragraph_style`, `keep_with_next`, `side_by_side`, `renumber` to `1)`, `drop_label` and
+`collapse_repeated_blanks`. The AI is only offered these, and a plan with any other is refused. In an older saved
+rulebook the others are skipped, and the result carries a warning.
 
 | `op` | Args | Effect |
 |---|---|---|
