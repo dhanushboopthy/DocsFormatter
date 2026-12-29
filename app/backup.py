@@ -14,6 +14,7 @@ import argparse
 import re
 import shutil
 import sqlite3
+import tempfile
 import time
 from pathlib import Path
 
@@ -94,16 +95,20 @@ def restore(source: Path) -> Path:
     """Put a backup back. What is there now is moved aside; returns that folder. Raises ValueError."""
     source = Path(source)
     _check(source)
-    aside = _var() / time.strftime("before-restore-%Y-%m-%d-%H%M%S", time.gmtime())
-    (aside / "rulebooks").mkdir(parents=True, mode=0o700)
+    _var().mkdir(parents=True, exist_ok=True)
+    # Readable only for the app, and never an earlier folder, also not when restoring twice in a row.
+    aside = Path(tempfile.mkdtemp(prefix=time.strftime("before-restore-%Y-%m-%d-%H%M%S-", time.gmtime()), dir=_var()))
+    (aside / "rulebooks").mkdir()
     for f in [*_var().glob("app.db*"), *_var().glob("*.json")]:
         shutil.move(f, aside)
     settings.rulebooks_dir.mkdir(parents=True, exist_ok=True)
-    for f in settings.rulebooks_dir.glob("*.json"):  # the folder itself can be a mounted disk
+    # Every file, as those that are not .json say which layouts are off and which version is used. One by one,
+    # as the folder itself can be a mounted disk.
+    for f in [f for f in settings.rulebooks_dir.iterdir() if f.is_file()]:
         shutil.move(f, aside / "rulebooks")
     for f in [source / "app.db", *source.glob("*.json")]:
         shutil.copy2(f, _var())
-    for f in (source / "rulebooks").glob("*.json"):
+    for f in [f for f in (source / "rulebooks").iterdir() if f.is_file()]:
         shutil.copy2(f, settings.rulebooks_dir)
     return aside
 

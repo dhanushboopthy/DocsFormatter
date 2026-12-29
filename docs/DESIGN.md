@@ -257,7 +257,10 @@ A failing report means the output file is deleted and never offered. Measured on
   An abandoned job never leaves an approved rulebook.
 - Files are `<id>.v<N>.json` and are never edited. Promotion writes a sidecar `<id>.v<N>.status.json`
   whose status overrides the one inside the file.
-- Who approved, rejected or switched a layout, and when, is recorded in `var/app.db` (`app/audit.py`), without names of
+- The newest approved version is used. An admin can go back to an earlier one on the Manage page: `<id>.use` then holds
+  its number, and no version file changes. Approving a new version, or choosing the newest, removes `<id>.use`.
+  `<id>.off` means the layout is switched off; choosing a version switches it on again.
+- Who approved, rejected or switched a layout, or went back to an earlier version, and when, is recorded in `var/app.db` (`app/audit.py`), without names of
   files or text. The record is kept for good and is part of the backup.
 - A second job for the same layout gets the next free version number.
 - The rulebook id of an AI draft is `layout_` plus the first 8 characters of the fingerprint hash.
@@ -285,6 +288,7 @@ See [RULEBOOK_SPEC.md](RULEBOOK_SPEC.md).
 | `GET /api/batches/{batch}/packets.zip` | The Word files of that batch that are ready |
 | `GET`, `POST /api/admin/people`; `POST /api/admin/people/{id}` and `/{id}/reset` | Admin: list, add, disable or enable, new temporary password |
 | `GET /api/admin/layouts`; `POST /api/admin/layouts/{id}` | Admin: list saved layouts with who approved them, switch one on or off |
+| `GET /api/admin/layouts/{id}/versions`; `POST /api/admin/layouts/{id}/versions/{version}` | Admin: the approved versions of a layout with what each does; use this version from the next packet on |
 | `GET /api/admin/layouts/history` | Admin: the latest decisions about layouts: who, when, what, which version |
 | `GET /healthz` | Health check, open to everyone |
 

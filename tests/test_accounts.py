@@ -365,7 +365,7 @@ def test_staff_cannot_use_the_admin_page():
     client = person()
     assert client.get("/admin").headers["location"] == "/"
     for method, path in routes("/api/admin/"):
-        url = path.format(user_id=1, layout_id="ela_prefix_spelling")
+        url = path.format(user_id=1, layout_id="ela_prefix_spelling", version=1)
         r = client.request(method, url, json={"disabled": True, "on": False, "email": "x@y.zz", "name": "X"})
         assert r.status_code == 403, (method, path)
 

@@ -57,8 +57,20 @@
         </table>
       </div>
       <p id="no-layouts" class="hint" hidden>No saved layouts yet. One appears here when someone saves a new layout.</p>
+      <div id="versions-of" hidden>
+        <h3 id="versions-title" tabindex="-1"></h3>
+        <p class="lead">Going back changes how the next packets are converted. Finished packets stay as they are, and no
+          version is deleted.</p>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>Version</th><th>Approved by</th><th>What is different</th><th><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody id="versions"></tbody>
+          </table>
+        </div>
+      </div>
       <h3>Decisions about layouts</h3>
-      <p id="no-history" class="hint" hidden>Nothing yet. Who approves, rejects or switches a layout is listed here.</p>
+      <p id="no-history" class="hint" hidden>Nothing yet. Who approves, rejects or switches a layout, or goes back to an
+        earlier version, is listed here.</p>
       <div id="history-table" class="scroll" hidden>
         <table>
           <thead><tr><th>When</th><th>Who</th><th>Decision</th><th>Layout</th></tr></thead>

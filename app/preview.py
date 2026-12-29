@@ -80,6 +80,14 @@ def _sizes(layout: dict) -> str:
     return " · ".join(filter(None, [size and f"Text {float(size):g} pt", values and f"Margins {shown}"]))
 
 
+def describe(rulebook: dict) -> list[str]:
+    """What a layout does, one line for the page and one for each kind of block, to compare versions."""
+    rules = rulebook.get("rules", [])
+    roles = dict.fromkeys(rule["match"]["role"].rstrip("+") for rule in rules)
+    lines = [f"{ROLE_LABELS.get(role, 'Table' if role.startswith('table_') else 'Block')}: {' · '.join(_tags(role, rules))}" for role in roles]
+    return list(dict.fromkeys(filter(None, [_sizes(rulebook["layout"]), *lines])))
+
+
 def _box(label: str, tags: list[str]) -> str:
     detail = f"<span>{html.escape(' · '.join(tags))}</span>" if tags else ""
     return f'<div class="box"><b>{html.escape(label)}</b>{detail}</div>'

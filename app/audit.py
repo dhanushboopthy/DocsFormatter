@@ -1,4 +1,5 @@
-"""The record of what people decided about layouts: approved, rejected, switched on or off.
+"""The record of what people decided about layouts: approved, rejected, switched on or off, and going
+back to an earlier version.
 
 It has no names of files and no text, so it is kept for good, also after the packets are gone. Layouts approved
 before there was a record have no entry.
@@ -11,7 +12,7 @@ import time
 
 from app.db import connect
 
-APPROVED, REJECTED, ON, OFF = "approved", "rejected", "switched on", "switched off"
+APPROVED, REJECTED, ON, OFF, USED = "approved", "rejected", "switched on", "switched off", "put in use"
 SHOWN = 100
 
 

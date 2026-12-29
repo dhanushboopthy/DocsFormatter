@@ -2,12 +2,14 @@
 
 Files: rulebooks/<rulebook_id>.v<version>.json. A rulebook file is never overwritten or edited;
 revisions are new files. Approval is recorded in a sidecar <rulebook_id>.v<version>.status.json
-whose status overrides the one inside the rulebook. Automatic lookups return only approved ones.
+whose status overrides the one inside the rulebook. Automatic lookups return only approved ones: the newest,
+unless an admin went back to an earlier version (<rulebook_id>.use) or switched the layout off (<rulebook_id>.off).
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -50,13 +52,39 @@ def load(rulebook_id: str, version: int, rulebooks_dir: Path) -> dict:
 
 
 def lookup_approved(fp: Fingerprint, rulebooks_dir: Path) -> dict | None:
-    """Return the newest approved rulebook whose fingerprint matches, else None. Never a draft."""
+    """Return the approved rulebook whose fingerprint matches, in the version that is in use, else None. Never a draft."""
     found = [
-        rb for rb in _all(rulebooks_dir)
-        if rb["status"] == "approved" and matches(fp, tuple(rb["fingerprint"]["roles"]))
-        and not _off_path(rb["rulebook_id"], rulebooks_dir).exists()
+        rb for rid, rb in _in_use(rulebooks_dir).items()
+        if matches(fp, tuple(rb["fingerprint"]["roles"])) and not _off_path(rid, rulebooks_dir).exists()
     ]
     return max(found, key=lambda rb: rb["version"]) if found else None
+
+
+def _approved(rulebooks_dir: Path) -> dict[str, list[dict]]:
+    """The approved versions of each layout, newest first."""
+    found: dict[str, list[dict]] = {}
+    for rb in _all(rulebooks_dir):
+        if rb["status"] == "approved":
+            found.setdefault(rb["rulebook_id"], []).append(rb)
+    return {rid: sorted(rbs, key=lambda rb: -rb["version"]) for rid, rbs in sorted(found.items())}
+
+
+def _in_use(rulebooks_dir: Path) -> dict[str, dict]:
+    """The version of each layout that is used: the one chosen on the Manage page, else the newest."""
+    return {rid: next((rb for rb in rbs if rb["version"] == _chosen(rid, rulebooks_dir)), rbs[0])
+            for rid, rbs in _approved(rulebooks_dir).items()}
+
+
+def _use_path(rulebook_id: str, rulebooks_dir: Path) -> Path:
+    """Holds the number of an earlier version that is used instead of the newest."""
+    return rulebooks_dir / f"{rulebook_id}.use"
+
+
+def _chosen(rulebook_id: str, rulebooks_dir: Path) -> int | None:
+    try:
+        return int(_use_path(rulebook_id, rulebooks_dir).read_text())
+    except (FileNotFoundError, ValueError):
+        return None
 
 
 def save(rulebook: dict, rulebooks_dir: Path) -> Path:
@@ -84,7 +112,8 @@ def promote(rulebook_id: str, version: int, rulebooks_dir: Path) -> dict:
     if not path.exists():
         raise FileNotFoundError(f"{path.name} not found")
     _status_path(rulebook_id, version, rulebooks_dir).write_text(json.dumps({"status": "approved"}) + "\n")
-    _off_path(rulebook_id, rulebooks_dir).unlink(missing_ok=True)  # a newly approved version is meant to be used
+    for marker in (_off_path, _use_path):  # a newly approved version is meant to be used
+        marker(rulebook_id, rulebooks_dir).unlink(missing_ok=True)
     return _load(path)
 
 
@@ -96,16 +125,38 @@ def _off_path(rulebook_id: str, rulebooks_dir: Path) -> Path:
 
 
 def layouts(rulebooks_dir: Path) -> list[dict]:
-    """Each layout with an approved version: its newest one, and whether it is switched on."""
-    newest: dict[str, dict] = {}
-    for rb in _all(rulebooks_dir):
-        if rb["status"] == "approved" and rb["version"] >= newest.get(rb["rulebook_id"], rb)["version"]:
-            newest[rb["rulebook_id"]] = rb
+    """Each layout with an approved version: the one in use, how many there are, and whether it is switched on."""
+    approved = _approved(rulebooks_dir)
     return [{
-        "id": rid, "version": rb["version"], "roles": rb["fingerprint"]["roles"],
+        "id": rid, "version": rb["version"], "versions": len(approved[rid]), "roles": rb["fingerprint"]["roles"],
         "saved_at": _path(rid, rb["version"], rulebooks_dir).stat().st_mtime,
         "on": not _off_path(rid, rulebooks_dir).exists(),
-    } for rid, rb in sorted(newest.items())]
+    } for rid, rb in _in_use(rulebooks_dir).items()]
+
+
+def versions(rulebook_id: str, rulebooks_dir: Path) -> list[dict]:
+    """The approved versions of a layout, newest first. Empty for an unknown one."""
+    used = _in_use(rulebooks_dir).get(rulebook_id)
+    return [{
+        "version": rb["version"], "in_use": rb["version"] == used["version"], "rulebook": rb,
+        "saved_at": _path(rulebook_id, rb["version"], rulebooks_dir).stat().st_mtime,
+    } for rb in _approved(rulebooks_dir).get(rulebook_id, [])]
+
+
+def use(rulebook_id: str, version: int, rulebooks_dir: Path) -> None:
+    """Use this version from now on, until another is chosen or approved, and switch the layout on. The versions
+    themselves are never changed. Raises LookupError for one that is not there or was never approved."""
+    known = [v["version"] for v in versions(rulebook_id, rulebooks_dir)]
+    if version not in known:
+        raise LookupError(f"{rulebook_id} version {version}")
+    marker = _use_path(rulebook_id, rulebooks_dir)
+    if version == max(known):
+        marker.unlink(missing_ok=True)
+    else:
+        tmp = marker.with_suffix(".use.tmp")
+        tmp.write_text(f"{version}\n")
+        os.replace(tmp, marker)
+    switch(rulebook_id, True, rulebooks_dir)
 
 
 def switch(rulebook_id: str, on: bool, rulebooks_dir: Path) -> None:
