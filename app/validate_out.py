@@ -45,6 +45,12 @@ class OutputReport:
     old_pages: int | None = None
     new_pages: int | None = None          # LibreOffice count: approximate
     page_reduction: float | None = None
+    checks: list[dict] = field(default_factory=list)   # {"name", "ok", "detail"}, for the validation report
+    changes: list[dict] = field(default_factory=list)  # {"before", "after"} of each line a declared edit changed
+
+    def add(self, name: str, errors: list[str], detail: str = "") -> None:
+        self.errors += errors
+        self.checks.append({"name": name, "ok": not errors, "detail": ". ".join(errors) or detail})
 
 
 def _paragraph_texts(docx: Path) -> list[str]:
@@ -159,17 +165,18 @@ def check_header_footer(docx: Path, form: dict) -> list[str]:
 
 # ---- tables ------------------------------------------------------------------------------------
 
-def check_structure(input_docx: Path, output_docx: Path) -> list[str]:
-    def count(path: Path, tag: str) -> int:
-        pkg = open_package(path)
-        try:
-            return len(list(pkg.xml("word/document.xml").find("w:body", NS).iter(W + tag)))
-        finally:
-            pkg.close()
+def _count(docx: Path, tag: str) -> int:
+    pkg = open_package(docx)
+    try:
+        return len(list(pkg.xml("word/document.xml").find("w:body", NS).iter(W + tag)))
+    finally:
+        pkg.close()
 
+
+def check_structure(input_docx: Path, output_docx: Path) -> list[str]:
     errs = []
     for tag, label in (("tbl", "tables"), ("drawing", "images")):
-        old, new = count(input_docx, tag), count(output_docx, tag)
+        old, new = _count(input_docx, tag), _count(output_docx, tag)
         if new < old:
             errs.append(f"the output has {new} {label} but the original has {old}")
     return errs
@@ -206,6 +213,12 @@ def check_order(input_docx: Path, output_docx: Path, applied_edits: list[str], r
     if any(line not in variants for line, (_, variants) in zip(found, expected)):
         return ["the text of the output is not in the same order as the original"]
     return []
+
+
+def changed_lines(input_docx: Path, output_docx: Path) -> list[dict]:
+    """The lines that a declared edit changed, before and after. Only for an output that passed check_order."""
+    old, new = ([line for t in _paragraph_texts(docx) if (line := _norm(t))] for docx in (input_docx, output_docx))
+    return [{"before": before, "after": after} for before, after in zip(old, new) if before != after]
 
 
 def check_lists(input_docx: Path, output_docx: Path) -> list[str]:
@@ -308,8 +321,9 @@ def _add_pages(report: OutputReport, input_docx: Path, output_docx: Path, work_d
             old_run, new_run = pool.submit(pages, input_docx, "old"), pool.submit(pages, output_docx, "new")
             old, new = old_run.result(), new_run.result()
     except OutputError as e:
-        report.errors.append(str(e))
+        report.add("The file opens and its pages can be counted", [str(e)])
         return
+    report.add("The file opens and its pages can be counted", [])
     report.old_pages, report.new_pages = old, new
     report.page_reduction = 1 - new / old
     target = settings.page_reduction_target
@@ -325,17 +339,23 @@ def _add_pages(report: OutputReport, input_docx: Path, output_docx: Path, work_d
 def validate_output(input_docx: Path, output_docx: Path, applied_edits: list[str], rulebook: dict,
                     form: dict, work_dir: Path, *, with_pages: bool = True) -> OutputReport:
     report = OutputReport()
-    report.errors += check_package(output_docx)
+    report.add("The file is a complete Word document", check_package(output_docx))
     if not report.errors:
-        report.errors += check_header_footer(output_docx, form)
-        report.errors += check_structure(input_docx, output_docx)
+        report.add("Header, footer and watermark are as chosen", check_header_footer(output_docx, form))
+        report.add("No table or image is missing", check_structure(input_docx, output_docx),
+                   f"Tables in the original: {_count(input_docx, 'tbl')}")
         report.missing_text = missing_old_text(input_docx, output_docx, applied_edits, rulebook)
-        if report.missing_text:
-            report.errors.append(f"{len(report.missing_text)} piece(s) of the original text are missing from the output")
-        else:
-            report.errors += check_order(input_docx, output_docx, applied_edits, rulebook)
-        report.errors += check_lists(input_docx, output_docx)
-        report.errors += check_pictures(input_docx, output_docx)
+        lines = sum(1 for t in _paragraph_texts(input_docx) if t.strip())
+        report.add("All text of the original is there",
+                   [f"{len(report.missing_text)} piece(s) of the original text are missing from the output"]
+                   if report.missing_text else [], f"Lines of text compared: {lines}")
+        if not report.missing_text:
+            wrong_order = check_order(input_docx, output_docx, applied_edits, rulebook)
+            report.add("The text is in the same order, and nothing was added", wrong_order)
+            if not wrong_order:
+                report.changes = changed_lines(input_docx, output_docx)
+        report.add("Automatic numbers and bullets are the same", check_lists(input_docx, output_docx))
+        report.add("Pictures are the same and in the same order", check_pictures(input_docx, output_docx))
     if not report.errors and with_pages:
         _add_pages(report, input_docx, output_docx, work_dir)
     report.ok = not report.errors

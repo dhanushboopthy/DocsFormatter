@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -56,6 +57,9 @@ def _report_dict(report: OutputReport) -> dict:
         "old_pages": report.old_pages,
         "new_pages": report.new_pages,
         "page_reduction": report.page_reduction,
+        "checks": report.checks,
+        "changes": report.changes,
+        "made_at": time.time(),
     }
 
 
@@ -97,7 +101,7 @@ def _convert(job: Job, rulebook: dict) -> None:
                                        "carried out yet, so the result may look different from what was planned.")
     except Exception:  # a crash becomes a failed job with a message, not a server error
         log.exception("conversion failed for job %s", job.id)
-        job.result = None
+        job.result, job.report = None, {}  # not the report of an earlier version either
         job.messages.append("Something went wrong while converting this packet, so there is no result to download. "
                             "Your original file is not changed.")
         _set(job, State.FAILED)

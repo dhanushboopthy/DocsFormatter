@@ -506,6 +506,39 @@ def test_page_counts_and_the_pdf_are_shown_with_the_result(page, old_sample, mon
     expect(page.locator("#view-pdf")).to_be_visible()
 
 
+def test_the_report_can_be_downloaded_with_the_result(page, old_sample):
+    upload(page, old_sample)
+    expect(page.locator("#step-output")).to_be_visible()
+    with page.expect_download() as found:
+        page.click("#download-report")
+    assert found.value.suggested_filename.endswith("- Validation report.html")
+    expect(page.locator("#failed-report")).to_be_hidden()
+    for width in (1200, 375):
+        page.set_viewport_size({"width": width, "height": 800})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+    report = page.context.new_page()  # as it looks when opened from the downloads folder
+    report.set_content(Path(found.value.path()).read_text())
+    expect(report.locator(".result")).to_have_text("All checks passed.")
+    for width in (1200, 375):
+        report.set_viewport_size({"width": width, "height": 800})
+        assert report.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_a_failed_packet_offers_its_report_until_the_next_one(page, old_sample, monkeypatch):
+    from app import pipeline
+    from app.validate_out import OutputReport
+
+    monkeypatch.setattr(pipeline, "validate_output", lambda *a, **k: OutputReport(ok=False, errors=["Two tables are missing"]))
+    upload(page, old_sample)
+    expect(page.locator("#upload-status")).to_contain_text("Two tables are missing")
+    with page.expect_download() as found:
+        page.locator("#failed-report a").click()
+    assert "Two tables are missing" in Path(found.value.path()).read_text()
+    page.set_input_files("input[name=file]", str(SECOND))
+    expect(page.locator("#failed-report")).to_be_hidden()
+
+
 # ---- progress and failure ----------------------------------------------------------------------------
 
 def test_progress_is_shown_while_working(page, old_sample):

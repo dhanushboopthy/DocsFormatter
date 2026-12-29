@@ -239,6 +239,10 @@ plain-language messages.
 6. Page saving: `1 - new/old` is reported. Below `PAGE_REDUCTION_TARGET` (30%) is a **warning**, labelled
    **approximate** (LibreOffice paginates differently from Word).
 
+The person can download the report (`report_page.py`): each check with its result, page counts, what to look at,
+missing text, and every line that a declared edit changed, before and after. It holds text of the packet, so it is
+only for its owner and is deleted with the packet.
+
 A failing report means the output file is deleted and never offered. Measured on the samples: Example 1
 14 to 7 pages (about 50%), Example 2 5 to 3 pages (about 40%).
 
@@ -282,6 +286,7 @@ See [RULEBOOK_SPEC.md](RULEBOOK_SPEC.md).
 | `POST /api/jobs/{id}/reject` | No to a new layout, at the preview or at the result. The result is deleted, the upload stays; `retry` plans it again |
 | `GET /api/jobs/{id}/output.docx` | Download |
 | `GET /api/jobs/{id}/output.pdf` | LibreOffice render for viewing |
+| `GET /api/jobs/{id}/report.html` | The validation report to download, also for a packet that failed |
 | `POST /api/sign-in`, `POST /api/sign-out`, `GET /api/me`, `POST /api/password` | Session cookie and own password |
 | `GET /api/packets` | The person's own packet history |
 | `GET /api/batches/{batch}` | The packets the person uploaded together, with status. The page makes up the random id and sends it as `batch` with each `POST /api/jobs` |

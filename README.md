@@ -146,6 +146,7 @@ app/
   rulebook_store.py  JSON file store, versions, draft/approved status
   ai_client.py       OpenRouter client, metadata-only payloads
   preview.py         Placeholder (structure-only) preview
+  report_page.py     The validation report to download
   transform.py       Apply rulebook onto the New skin, write the output docx
   validate_out.py    Output validation (valid docx, content rules, LibreOffice, pages)
   static/            Plain HTML/JS UI
