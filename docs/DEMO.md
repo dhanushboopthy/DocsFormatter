@@ -9,8 +9,11 @@ and a new layout (AI draft from structure only, preview, chat, approval, then re
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 cp env.example .env              # AI_MOCK=1 is the default: no key needed
-uvicorn app.main:app --reload    # then open http://127.0.0.1:8000
+python scripts/run_demo.py       # then open http://127.0.0.1:8000
 ```
+
+`run_demo.py` starts from clean data every time. With plain `uvicorn`, a layout you saved while rehearsing is
+remembered, and part 2 would skip the review step.
 
 You need LibreOffice (`soffice`) installed for page counts and the PDF (set `CHECK_PAGES=0` in `.env` to
 demo without it). Put the two client files in the project root: `ELA Grade 4 Week 1 Old.docx` and
@@ -20,14 +23,15 @@ not in git. The second example is already in `samples/`; regenerate it with
 
 ## 1. A known layout: the client sample (about 2 minutes)
 
-1. Choose `ELA Grade 4 Week 1 Old.docx`, Level **D**, Subject **ELA**, Week **1**, click **Convert**.
-2. A result appears **without any preview**: "All checks passed", the page counts (about 14 to 7, shown as
-   approximate), the download links. There is no "save this layout" button: this layout is already approved
+1. Drop in `ELA Grade 4 Week 1 Old.docx`, open **Packet details**, set Level **D**, Subject **ELA**, Week **1**,
+   click **Convert**.
+2. A result appears **without any review step**: "All checks passed", the page counts (about 14 to 7, shown as
+   approximate), the download button and the converted packet itself, as a PDF in the page. There is no "save this layout" button: this layout is already approved
    and the AI was not used.
 3. Open the downloaded `.docx`: header (logo, "Level D", "English"), footer ("Week 1", copyright, page number)
    and the watermark on every page; headings in the house style; word lists and activities in two columns;
    `Directions:` labels dropped and numbering as `1)`.
-4. Try Level **B**, Week **7** and download again: the header and footer follow the form.
+4. Click **New packet**, try Level **B**, Week **7** and download again: the header and footer follow the form.
 
 ## 2. A new layout: the synthetic second example (about 5 minutes)
 
@@ -36,16 +40,16 @@ not in git. The second example is already in `samples/`; regenerate it with
    block ("Title", "Table 5x3", "Numbered items x…"), with the rules that apply. There are **no words from the
    document**. This is also exactly what the AI saw.
 3. In the chat box, type `use 4 columns for the word list` and send. The log shows your message and
-   "Created rulebook version 2", and the preview now says "4 columns".
-   (Try `make it prettier`: the built-in test AI explains what it understands. A real model understands more.)
-4. Click **Looks right, convert my file**. The real conversion runs; the result shows "All checks passed" and
+   "Layout updated (version 2)", and the preview now says "4 columns".
+   (Try `make it prettier`: demo mode explains what it understands. A real model understands more.)
+4. Click **Looks right, convert**. The real conversion runs; the result shows "All checks passed" and
    the download. Open it and check the layout.
 5. Optional: chat again (`use 3 columns`). A new version is saved and the file is converted again.
-6. Click **Looks good, save this layout for future packets**. Only now is the rulebook approved.
+6. Click **Save this layout**. Only now is the rulebook approved.
 
 ## 3. The layout is remembered (about 1 minute)
 
-Reload the page and upload `second_example_suffixes.docx` again (Level **B**, Week **4**). It converts
+Click **New packet** and upload `second_example_suffixes.docx` again (Level **B**, Week **4**). It converts
 immediately: **no preview, no AI call**, and the approve button does not appear.
 
 ## 4. Show that the AI saw only structure (about 2 minutes)
@@ -78,5 +82,5 @@ operations (otherwise they are listed as skipped), and whether a chat request su
 - One real sample pair; the roles were tuned on it and on one invented packet.
 - The allowed-edit list is an assumption (three edits); the client has not confirmed it.
 - LibreOffice page counts are approximate; open the output in Word once to confirm it opens there.
-- A quick POC: no upload size limits, no protection against hostile files, no cleanup of old jobs. Run it
-  locally only.
+- Demo stage, not full production: sign-in is a simple shared list (`APP_USERS`), not individual accounts, and
+  everyone signed in shares the same saved layouts.

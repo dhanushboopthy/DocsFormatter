@@ -20,6 +20,10 @@ not to harden it.
 | One working directory per job | TTL cleanup of old jobs, concurrency handling |
 | `AI_MOCK=1` for development | Persistence beyond JSON files, auth, deployment |
 
+**Added since, for client demos** (this overrides the table and later "not handled" notes): upload and unpacked
+size limits, entry-count limit, no XML entities or DOCTYPEs, deletion of jobs after `JOB_TTL_HOURS`, optional
+sign-in (`APP_USERS`), and a container image. Still out: individual accounts, AI backoff, concurrent edits of one job.
+
 Build order is in [POC_STORY.md](POC_STORY.md) (8 pieces, test-first, one commit each).
 
 ## 1. Problem
@@ -259,7 +263,7 @@ See [RULEBOOK_SPEC.md](RULEBOOK_SPEC.md).
 
 | Method and path | Purpose |
 |---|---|
-| `POST /api/jobs` | Multipart: file, level, subject, week. Runs validation and fingerprint. Returns `job_id`, state, and either `rulebook_id` (hit) or a drafted rulebook (miss) |
+| `POST /api/jobs` | Multipart: file, level, subject, week, and optionally watermark (`default`, `custom` or `none`) with watermark_image (PNG/JPEG, for `custom`). Runs validation and fingerprint. Returns `job_id`, state, and either `rulebook_id` (hit) or a drafted rulebook (miss) |
 | `GET /api/jobs/{id}` | State, validation messages, warnings |
 | `POST /api/jobs/{id}/retry` | Try the AI draft again after it failed (the upload is kept) |
 | `GET /api/jobs/{id}/preview` | Placeholder preview HTML for a drafted rulebook |

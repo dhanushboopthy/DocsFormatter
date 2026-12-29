@@ -13,8 +13,9 @@ import time
 from pathlib import Path
 
 import pytest
+from builders import png
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT =Path(__file__).resolve().parent.parent
 BROWSERS = ROOT / ".browsers"
 os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(BROWSERS))
 
@@ -197,6 +198,33 @@ def test_convert_with_the_details_closed_and_no_week_opens_them(page, tmp_path):
     expect(page.locator("#step-output")).to_be_hidden()
 
 
+def test_own_watermark_asks_for_a_picture_and_then_uses_it(page, old_sample, tmp_path):
+    page.set_input_files("input[name=file]", str(old_sample))
+    page.click("#details-toggle")
+    expect(page.locator("#watermark")).to_have_value("default")
+    expect(page.locator("#watermark-image-field")).to_be_hidden()
+    page.select_option("#watermark", "custom")
+    expect(page.locator("#watermark-image-field")).to_be_visible()
+    page.click(CONVERT)
+    expect(page.locator("#watermark-image")).to_be_focused()
+    expect(page.locator("#upload-status")).to_contain_text("watermark image")
+
+    picture = tmp_path / "mark.png"
+    picture.write_bytes(png(60, 30))
+    page.set_input_files("#watermark-image", str(picture))
+    page.click(CONVERT)
+    expect(page.locator("#step-output")).to_be_visible()
+    expect(page.locator("#validation")).to_contain_text("watermark are present")
+
+
+def test_no_watermark_is_named_in_the_result(page, old_sample):
+    page.set_input_files("input[name=file]", str(old_sample))
+    page.click("#details-toggle")
+    page.select_option("#watermark", "none")
+    page.click(CONVERT)
+    expect(page.locator("#validation")).to_contain_text("no watermark, as chosen")
+
+
 def test_a_file_that_is_not_docx_is_named_and_gets_no_toggle(page, tmp_path):
     f = tmp_path / "Untitled.pdf"
     f.write_bytes(b"%PDF-1.4")
@@ -334,6 +362,136 @@ def test_the_same_layout_next_time_skips_the_preview(page, server):
     expect(page.locator("#step-output")).to_be_visible()
     expect(page.locator("#step-preview")).to_be_hidden()
     expect(page.locator("#approve-output")).to_be_hidden()
+
+
+# ---- finding your way around ---------------------------------------------------------------------------
+
+def test_the_values_in_use_are_visible_while_the_details_are_folded(page, old_sample):
+    page.set_input_files("input[name=file]", str(old_sample))
+    summary = page.locator("#details-summary")
+    expect(summary).to_have_text("Level K, ELA, Week 1, default watermark")
+    page.click("#details-toggle")
+    page.select_option("#level", "C")
+    page.select_option("#watermark", "none")
+    expect(summary).to_have_text("Level C, ELA, Week 1, no watermark")
+
+
+def test_the_level_is_kept_for_the_next_packet(page, old_sample):
+    upload(page, old_sample, level="D")
+    expect(page.locator("#step-output")).to_be_visible()
+    page.click("#start-over")
+    expect(page.locator("#step-upload")).to_be_visible()
+    expect(page.locator("#step-output")).to_be_hidden()
+    expect(page.locator("#upload-actions")).to_be_hidden()  # no file chosen any more
+    expect(page.locator("#level")).to_have_value("D")
+
+
+def test_a_refresh_returns_to_the_same_packet(page):
+    reach_preview(page)
+    page.reload()
+    expect(page.locator("#step-preview")).to_be_visible()
+    expect(page.locator("#step-upload")).to_be_hidden()
+
+
+def test_a_link_to_a_deleted_packet_is_explained(page, server):
+    page.goto(f"{server}/#{'0' * 32}")
+    page.reload()
+    expect(page.locator("#upload-status")).to_contain_text("no longer on the server")
+    expect(page.locator("#step-upload")).to_be_visible()
+
+
+def test_a_refresh_during_a_conversion_waits_for_the_result(page):
+    from app.config import settings
+    from app.jobs import State, load_job, save_job
+
+    reach_preview(page)
+    page.click("#approve-preview")
+    expect(page.locator("#step-output")).to_be_visible()
+    job = load_job(settings.jobs_dir, page.evaluate("location.hash.slice(1)"))
+    finished, job.state = job.state, State.TRANSFORMED  # as it is while LibreOffice runs
+    save_job(job)
+    page.reload()
+    expect(page.locator("#upload-status")).to_contain_text("still being converted")
+    expect(page.locator("#step-upload")).to_be_hidden()
+    job.state = finished
+    save_job(job)
+    expect(page.locator("#step-output")).to_be_visible()
+
+
+def test_a_server_error_on_refresh_keeps_the_link_to_the_packet(page):
+    reach_preview(page)
+    link = page.evaluate("location.hash")
+    page.route("**/api/jobs/*", lambda r: r.fulfill(status=500, json={"detail": "Something went wrong on the server."}))
+    page.reload()
+    expect(page.locator("#upload-status")).to_contain_text("Something went wrong on the server")
+    assert page.evaluate("location.hash") == link
+    page.unroute("**/api/jobs/*")
+    page.reload()
+    expect(page.locator("#step-preview")).to_be_visible()
+
+
+def test_a_start_up_error_is_not_wiped_when_the_page_finishes_loading(page, server):
+    page.goto(f"{server}/#{'0' * 32}")
+    page.reload()
+    expect(page.locator("#upload-status")).to_contain_text("no longer on the server")
+    page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow'))")
+    expect(page.locator("#upload-status")).to_contain_text("no longer on the server")
+
+
+def test_downloading_a_deleted_packet_is_explained_in_the_page(page, old_sample):
+    from app.config import settings
+
+    upload(page, old_sample)
+    expect(page.locator("#step-output")).to_be_visible()
+    shutil.rmtree(settings.jobs_dir / page.evaluate("location.hash.slice(1)"))
+    page.click("#download-docx")
+    expect(page.locator("#upload-status")).to_contain_text("no longer on the server")
+
+
+def test_downloading_while_the_packet_is_being_updated_is_explained(page, old_sample):
+    from app.config import settings
+    from app.jobs import State, load_job, save_job
+
+    upload(page, old_sample)
+    expect(page.locator("#step-output")).to_be_visible()
+    job = load_job(settings.jobs_dir, page.evaluate("location.hash.slice(1)"))
+    job.state = State.TRANSFORMED
+    save_job(job)
+    page.click("#download-docx")
+    expect(page.locator("#upload-status")).to_contain_text("being updated")
+
+
+def test_one_step_is_shown_at_a_time(page):
+    current = page.locator(".steps [aria-current=step]")
+    expect(current).to_have_text("Upload")
+    reach_preview(page)
+    expect(current).to_have_text("Review layout")
+    expect(page.locator("#step-upload")).to_be_hidden()
+    page.click("#approve-preview")
+    expect(page.locator("#step-output")).to_be_visible()
+    expect(current).to_have_text("Download")
+
+
+def test_page_counts_and_the_pdf_are_shown_with_the_result(page, old_sample, monkeypatch):
+    """LibreOffice is off in these tests, so its page counts and PDF are stood in for."""
+    from app import pipeline
+
+    real = pipeline.validate_output
+
+    def with_pages(input_docx, output_docx, edits, rulebook, form, work_dir, **kwargs):
+        report = real(input_docx, output_docx, edits, rulebook, form, work_dir, **kwargs)
+        report.old_pages, report.new_pages, report.page_reduction = 14, 7, 0.5
+        (work_dir / "new").mkdir(parents=True)
+        (work_dir / "new" / "output.pdf").write_bytes(b"%PDF-1.4")
+        return report
+
+    monkeypatch.setattr(pipeline, "validate_output", with_pages)
+    upload(page, old_sample)
+    expect(page.locator("#pages-old-text")).to_have_text("14 pages")
+    expect(page.locator("#pages-new-text")).to_have_text("7 pages")
+    expect(page.locator("#pages-note")).to_contain_text("50% fewer pages")
+    expect(page.locator("#pdf-frame iframe")).to_have_attribute("src", re.compile(r"output\.pdf$"))
+    expect(page.locator("#view-pdf")).to_be_visible()
 
 
 # ---- progress and failure ----------------------------------------------------------------------------

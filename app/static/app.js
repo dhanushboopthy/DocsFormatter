@@ -1,9 +1,12 @@
-// Plain-JS UI. Flow: upload -> (known layout? result : preview + chat -> approve) -> result -> approve output.
+// Plain-JS UI. One step is shown at a time: upload -> (new layout? review + feedback) -> result.
 // API contract: docs/DESIGN.md section 10. All server text goes in via textContent, never innerHTML;
 // the preview HTML (ours, escaped) is shown in a sandboxed iframe.
 
 const $ = (id) => document.getElementById(id);
 const OUTPUT_STATES = ["OUTPUT_VALIDATED", "DELIVERED"];
+const WORKING_STATES = ["RULEBOOK_DRAFTING", "PREVIEW_APPROVED", "TRANSFORMED"];
+const GONE = "That packet is no longer on the server. Please upload it again.";
+const form = $("upload-form");
 
 let job = null;
 let justSaved = false;
@@ -15,21 +18,29 @@ function detailText(detail) {
   return String(detail);
 }
 
-async function api(path, options) {
-  const res = await fetch(path, options);
+async function request(path, options) {
+  let res;
+  try { res = await fetch(path, options); } catch { throw new Error("Could not reach the server. Check your connection and try again."); }
+  if (res.ok) return res;
   let body = null;
   try { body = await res.json(); } catch { /* not JSON */ }
-  if (!res.ok) throw new Error(body && body.detail ? detailText(body.detail) : `The server answered ${res.status}.`);
-  return body;
+  const error = new Error(body && body.detail ? detailText(body.detail) : `The server answered ${res.status}. Please try again.`);
+  error.status = res.status;
+  throw error;
 }
+
+const api = async (path, options) => (await request(path, options)).json();
+const post = (action, options = {}) => api(`/api/jobs/${job.id}/${action}`, { method: "POST", ...options });
 
 function setStatus(text, isError = false) {
   $("upload-status").textContent = text;
   $("upload-status").classList.toggle("error", isError);
+  if (isError) $("upload-status").scrollIntoView({ block: "nearest" });
 }
 
 function busy(on) {
   document.querySelectorAll("button").forEach((b) => { b.disabled = on; });
+  show("progress", on);
 }
 
 function show(id, on) { $(id).hidden = !on; }
@@ -37,57 +48,96 @@ function show(id, on) { $(id).hidden = !on; }
 function listItem(text, kind = "") {
   const li = document.createElement("li");
   li.textContent = text;
-  if (kind) li.className = kind;  // ok / info / warn / err: styled in styles.css
+  if (kind) li.className = kind;  // ok / warn / err / user / system: styled in styles.css
   return li;
+}
+
+function frame(title) {
+  const el = document.createElement("iframe");
+  el.title = title;
+  return el;
 }
 
 // ---- rendering: one function decides what is visible from the job's state ----------------------------
 
+function renderSteps(current) {
+  const order = ["nav-upload", "nav-review", "nav-result"];
+  order.forEach((id, i) => {
+    $(id).classList.toggle("done", i < order.indexOf(current));
+    if (id === current) $(id).setAttribute("aria-current", "step");
+    else $(id).removeAttribute("aria-current");
+  });
+}
+
 async function renderPreview() {
-  const res = await fetch(`/api/jobs/${job.id}/preview`);
-  const frame = document.createElement("iframe");
-  frame.title = "Layout preview";
-  frame.setAttribute("sandbox", "");  // no scripts, no forms: the preview is structure only
-  frame.srcdoc = await res.text();
-  $("preview-frame").replaceChildren(frame);
+  const res = await request(`/api/jobs/${job.id}/preview`);
+  const el = frame("Layout preview");
+  el.setAttribute("sandbox", "");  // no scripts, no forms: the preview is structure only
+  el.srcdoc = await res.text();
+  $("preview-frame").replaceChildren(el);
 }
 
 function renderChat() {
-  $("chat-log").replaceChildren(...job.chat.map((m) => {
-    const li = listItem(m.text);
-    li.className = m.from;
-    return li;
-  }));
+  $("chat-log").replaceChildren(...job.chat.map((m) => listItem(m.text, m.from)));
+  $("chat-log").scrollTop = $("chat-log").scrollHeight;
+}
+
+function renderPages(report) {
+  show("pages", Boolean(report.old_pages));
+  if (!report.old_pages) return;
+  const most = Math.max(report.old_pages, report.new_pages);
+  for (const [id, count] of [["pages-old", report.old_pages], ["pages-new", report.new_pages]]) {
+    $(id).style.width = `${(count / most) * 100}%`;
+    $(`${id}-text`).textContent = count === 1 ? "1 page" : `${count} pages`;
+  }
+  const saved = Math.round(report.page_reduction * 100);
+  $("pages-note").textContent = `${saved > 0 ? `${saved}% fewer pages. ` : ""}Page counts are approximate and can differ slightly in Word.`;
 }
 
 function renderOutput() {
   const report = job.report || {};
+  const { level, subject, week } = job.details;
+  $("result-name").textContent = [job.file_name, `Level ${level}`, subject, `Week ${week}`].filter(Boolean).join(", ");
+  renderPages(report);
+
+  const parts = job.watermark === "none" ? "header and footer are present (no watermark, as chosen)" : "header, footer and watermark are present";
   const items = [];
-  if (report.ok) items.push(["All checks passed: the file is valid, nothing was lost, and the header, footer and watermark are present.", "ok"]);
+  if (report.ok) items.push([`All checks passed: the file is valid, nothing was lost, and the ${parts}.`, "ok"]);
   (report.errors || []).forEach((e) => items.push([e, "err"]));
-  if (report.old_pages) {
-    items.push([`Pages: ${report.old_pages} to ${report.new_pages} (${Math.round(report.page_reduction * 100)}% fewer, approximate).`, "info"]);
-  }
   (report.warnings || []).forEach((w) => items.push([w, "warn"]));
   $("validation").replaceChildren(...items.map(([text, kind]) => listItem(text, kind)));
+
   $("download-docx").href = job.downloads.docx || "#";
-  show("pdf-part", Boolean(job.downloads.pdf));
-  $("view-pdf").href = job.downloads.pdf || "#";
+  const pdf = job.downloads.pdf;
+  show("pdf-part", Boolean(pdf));
+  show("pdf-frame", Boolean(pdf));
+  $("view-pdf").href = pdf || "#";
+  $("pdf-frame").replaceChildren();
+  if (pdf) {
+    const el = frame("The converted packet");
+    el.src = pdf;  // a new frame each time, so a reconverted file is loaded again
+    $("pdf-frame").append(el);
+  }
 }
 
 async function render(next) {
   job = next;
   const pending = job.state === "PREVIEW_PENDING";
   const output = OUTPUT_STATES.includes(job.state);
-  const draft = job.rulebook && job.rulebook.status === "draft";
+  const draft = Boolean(job.rulebook) && job.rulebook.status === "draft";
 
+  show("step-upload", !pending && !output);
   show("step-preview", pending);
   show("step-output", output);
   show("step-chat", draft && (pending || output));
   show("retry", job.state === "FINGERPRINTED" && !job.rulebook);
-  show("approve-output", output && draft);
+  show("save-layout", output && draft);
+  show("start-over", pending || output);
   show("saved-note", justSaved);
   if (justSaved) $("saved-note").textContent = job.messages[job.messages.length - 1] || "This layout is saved.";
+  renderSteps(output ? "nav-result" : pending ? "nav-review" : "nav-upload");
+  // Kept in the address, so a refresh returns to this packet instead of losing it.
+  history.replaceState(null, "", pending || output ? `#${job.id}` : location.pathname);
 
   const failed = job.state === "FAILED" || job.state === "FINGERPRINTED";
   setStatus(failed ? job.messages.join(" ") : "", failed);
@@ -99,82 +149,68 @@ async function render(next) {
 
 // ---- actions ---------------------------------------------------------------------------------------
 
-async function run(action, onError) {
+const statusError = (message) => setStatus(message, true);
+
+async function run(action, onError = statusError) {
   busy(true);
   try {
     await render(await action());
+    return true;
   } catch (err) {
-    onError(err.message);
+    onError(err.message, err.status);
+    return false;
   } finally {
     busy(false);
   }
 }
 
-$("upload-form").addEventListener("submit", async (e) => {
+form.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const form = e.target;
   if (!form.file.files.length) { setStatus("Please choose a .docx file.", true); return; }
   // Convert sits beside the folded details, so an empty field may not have been seen yet.
+  const customMark = form.watermark.value === "custom";
   const missing = [
-    [form.subject, "Please enter the subject in Packet details."],
-    [form.week, "Please enter the week (1 to 52) in Packet details."],
-  ].find(([field]) => !field.value.trim());
+    [form.subject, "Please enter the subject in Packet details.", !form.subject.value.trim()],
+    [form.week, "Please enter the week (1 to 52) in Packet details.", !form.week.value.trim()],
+    [form.watermark_image, "Please choose a watermark image in Packet details.", customMark && !form.watermark_image.files.length],
+  ].find(([, , empty]) => empty);
   if (missing) {
     setDetailsOpen(true);
     missing[0].focus();
     setStatus(missing[1], true);
     return;
   }
+  const body = new FormData(form);
+  if (!customMark) body.delete("watermark_image");  // a picture is only sent when it is used
   justSaved = false;
-  ["step-preview", "step-chat", "step-output", "retry"].forEach((id) => show(id, false));
-  setStatus("Uploading and checking... this can take a moment.");
-  await run(() => api("/api/jobs", { method: "POST", body: new FormData(form) }), (m) => setStatus(m, true));
+  show("retry", false);
+  setStatus("Uploading and checking your packet. This can take up to a minute.");
+  await run(() => api("/api/jobs", { method: "POST", body }));
   loadOptions();  // a subject that just converted is suggested from now on
 });
 
-// Packet details (level, subject, week) and Convert stay folded away until a file is chosen
-// and the user opens them with the toggle.
-function setDetailsOpen(open) {
-  $("details-toggle").setAttribute("aria-expanded", String(open));
-  show("packet-details", open);
-}
-
-// Runs on change and on load: browsers such as Firefox keep a chosen file across a reload
-// without firing `change`.
-function syncFile() {
-  const file = $("upload-form").file.files[0];
-  const isDocx = Boolean(file) && file.name.toLowerCase().endsWith(".docx");
-  if (file && !isDocx) setStatus(`"${file.name}" is not a Word file. Please choose a .docx packet.`, true);
-  else setStatus("");
-  show("upload-actions", isDocx);
-  if (!isDocx) setDetailsOpen(false);
-  if (isDocx) suggestWeek(file);
-}
-
-// Same file name as an earlier packet: suggest the week after its last converted one (1 if new).
-// Only a suggestion: the user can still change it in Packet details.
-async function suggestWeek(file) {
-  try {
-    const { week } = await api(`/api/weeks/next?name=${encodeURIComponent(file.name)}`);
-    if ($("upload-form").file.files[0] === file) $("upload-form").week.value = week;  // still the chosen file
-  } catch { /* no suggestion: the user fills the week in */ }
-}
-
-$("upload-form").file.addEventListener("change", syncFile);
-window.addEventListener("pageshow", syncFile);
-
-$("details-toggle").addEventListener("click", () => {
-  setDetailsOpen($("details-toggle").getAttribute("aria-expanded") !== "true");
+$("start-over").addEventListener("click", () => {
+  job = null;
+  justSaved = false;
+  ["step-preview", "step-output", "step-chat", "retry", "start-over"].forEach((id) => show(id, false));
+  show("step-upload", true);
+  renderSteps("nav-upload");
+  history.replaceState(null, "", location.pathname);
+  $("chat-error").textContent = "";
+  $("chat-input").value = "";
+  form.file.value = "";
+  syncFile(true);
+  form.file.focus();
 });
 
 $("retry").addEventListener("click", () => {
-  setStatus("Asking the AI again...");
-  return run(() => api(`/api/jobs/${job.id}/retry`, { method: "POST" }), (m) => setStatus(m, true));
+  setStatus("Planning the layout again.");
+  return run(() => post("retry"));
 });
 
 $("approve-preview").addEventListener("click", () => {
-  setStatus("Converting your file... this can take a moment.");
-  return run(() => api(`/api/jobs/${job.id}/preview/approve`, { method: "POST" }), (m) => setStatus(m, true));
+  setStatus("Converting your packet. This can take up to a minute.");
+  return run(() => post("preview/approve"));
 });
 
 $("chat-form").addEventListener("submit", async (e) => {
@@ -182,29 +218,146 @@ $("chat-form").addEventListener("submit", async (e) => {
   const message = $("chat-input").value.trim();
   if (!message) { $("chat-error").textContent = "Please describe what you would like changed."; return; }
   $("chat-error").textContent = "";
-  await run(
-    () => api(`/api/jobs/${job.id}/chat`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message }),
-    }),
-    (m) => { $("chat-error").textContent = m; },
+  setStatus("Updating the layout.");
+  const sent = await run(
+    () => post("chat", { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message }) }),
+    (m) => { setStatus(""); $("chat-error").textContent = m; },
   );
-  if (!$("chat-error").textContent) $("chat-input").value = "";
+  if (sent) $("chat-input").value = "";
 });
 
-$("approve-output").addEventListener("click", () => {
+// Ask for the packet first: a plain link to a deleted one would replace this page with the raw error.
+[["download-docx", "docx"], ["view-pdf", "pdf"]].forEach(([id, kind]) => $(id).addEventListener("click", async (e) => {
+  e.preventDefault();
+  const { href, target } = e.currentTarget;
+  try {
+    const { downloads } = await api(`/api/jobs/${job.id}`);
+    if (!downloads[kind]) setStatus("This packet is being updated. Please try again in a moment.");
+    else if (target) window.open(href, target, "noopener");
+    else location.assign(href);  // sent as a download, so this page stays
+  } catch (err) {
+    setStatus(err.status === 404 ? GONE : err.message, true);
+  }
+}));
+
+$("approve-output").addEventListener("click", async () => {
   justSaved = true;
-  return run(() => api(`/api/jobs/${job.id}/output/approve`, { method: "POST" }), (m) => { justSaved = false; setStatus(m, true); });
+  if (!await run(() => post("output/approve"))) justSaved = false;
 });
+
+// ---- the upload form ---------------------------------------------------------------------------------
+
+// Packet details (level, subject, week, watermark) stay folded until opened with the toggle. The values
+// that will be used are always written beside it, so nothing is applied unseen.
+function setDetailsOpen(open) {
+  $("details-toggle").setAttribute("aria-expanded", String(open));
+  show("packet-details", open);
+}
+
+function syncSummary() {
+  const mark = { default: "default watermark", custom: "own watermark", none: "no watermark" }[form.watermark.value];
+  $("details-summary").textContent = [
+    `Level ${form.level.value}`, form.subject.value.trim() || "no subject",
+    form.week.value ? `Week ${form.week.value}` : "no week", mark,
+  ].join(", ");
+}
+
+function fileSize(bytes) {
+  return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+const emptyDrop = { name: [...$("file-name").childNodes], hint: $("drop-hint").textContent };
+
+// Runs on change and on load: browsers such as Firefox keep a chosen file across a reload
+// without firing `change`. Only a real change clears the message: on load it may be one just shown.
+function syncFile(changed = false) {
+  const file = form.file.files[0];
+  const isDocx = Boolean(file) && file.name.toLowerCase().endsWith(".docx");
+  if (file && !isDocx) setStatus(`"${file.name}" is not a Word file. Please choose a .docx packet.`, true);
+  else if (changed) setStatus("");
+  $("drop").classList.toggle("chosen", isDocx);
+  $("file-name").replaceChildren(...(isDocx ? [file.name] : emptyDrop.name));
+  $("drop-hint").textContent = isDocx ? `${fileSize(file.size)}. Select to choose a different file.` : emptyDrop.hint;
+  show("retry", false);
+  show("upload-actions", isDocx);
+  if (!isDocx) setDetailsOpen(false);
+  if (isDocx) suggestWeek(file);
+  syncSummary();
+}
+
+// Same file name as an earlier packet: suggest the week after its last converted one (1 if new).
+// Only a suggestion: the user can still change it in Packet details.
+async function suggestWeek(file) {
+  try {
+    const { week } = await api(`/api/weeks/next?name=${encodeURIComponent(file.name)}`);
+    if (form.file.files[0] === file) form.week.value = week;  // still the chosen file
+  } catch { /* no suggestion: the user fills the week in */ }
+  syncSummary();
+}
+
+// The image picker only shows for "My own image"; on load too, as browsers keep the choice on reload.
+function syncWatermark() {
+  show("watermark-image-field", $("watermark").value === "custom");
+}
+
+form.file.addEventListener("change", () => syncFile(true));
+form.addEventListener("input", syncSummary);
+$("watermark").addEventListener("change", syncWatermark);
+$("details-toggle").addEventListener("click", () => {
+  setDetailsOpen($("details-toggle").getAttribute("aria-expanded") !== "true");
+});
+window.addEventListener("pageshow", () => { if (!job) syncFile(); syncWatermark(); });
+
+// The invisible file input covers the drop area, so browsers accept a drop on it themselves; this adds the
+// highlight, and stops a file dropped beside it from replacing the page.
+let dragDepth = 0;
+const highlight = (on) => $("drop").classList.toggle("over", on);
+$("drop").addEventListener("dragenter", () => { dragDepth += 1; highlight(true); });
+$("drop").addEventListener("dragleave", () => { dragDepth -= 1; if (dragDepth <= 0) { dragDepth = 0; highlight(false); } });
+$("drop").addEventListener("drop", () => { dragDepth = 0; highlight(false); });
+["dragover", "drop"].forEach((type) => window.addEventListener(type, (e) => {
+  if (!(e.target instanceof HTMLInputElement && e.target.type === "file")) e.preventDefault();
+}));
 
 // ---- start -----------------------------------------------------------------------------------------
 
 async function loadOptions() {
-  const { levels, subjects } = await api("/api/options");
+  let options;
+  try { options = await api("/api/options"); } catch (err) { setStatus(err.message, true); return; }
+  const { levels, subjects } = options;
+  const chosen = $("level").value;  // refreshed after each conversion: keep the user's level
   $("level").replaceChildren(...levels.map((l) => new Option(l, l)));
+  if (levels.includes(chosen)) $("level").value = chosen;
   // Subject is typed freely; the datalist only suggests. Prefill the first suggestion once.
   $("subject-options").replaceChildren(...subjects.map((s) => Object.assign(document.createElement("option"), { value: s })));
   if (!$("subject").value && subjects.length) $("subject").value = subjects[0];
+  syncSummary();
+}
+
+// The packet once nothing is running on it any more. Gives up after three minutes, which is longer than
+// the time limits of the AI and LibreOffice: by then the server was restarted halfway.
+async function whenSettled(id) {
+  for (const end = Date.now() + 180_000; Date.now() < end;) {
+    const found = await api(`/api/jobs/${id}`);
+    if (!WORKING_STATES.includes(found.state)) return found;
+    setStatus("Your packet is still being converted. The result will show here.");
+    await new Promise((done) => { setTimeout(done, 1500); });
+  }
+  throw new Error("This packet did not finish converting. Please upload it again.");
+}
+
+async function resume() {
+  const id = location.hash.slice(1);
+  if (!/^[0-9a-f]{32}$/.test(id)) return;
+  show("step-upload", false);
+  await run(() => whenSettled(id), (message, status) => {
+    show("step-upload", true);
+    if (status === 404) history.replaceState(null, "", location.pathname);  // otherwise a refresh can still work
+    setStatus(status === 404 ? GONE : message, true);
+  });
 }
 
 loadOptions();
 syncFile();
+syncWatermark();
+resume();

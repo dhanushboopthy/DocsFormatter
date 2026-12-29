@@ -170,8 +170,8 @@ def _mock_revise(current: dict, message: str) -> dict:
         changed = True
     if not changed:
         raise AiError(
-            "The built-in test AI only understands requests like 'use 4 columns' or 'font 12 pt'. "
-            "Set OPENROUTER_API_KEY and AI_MOCK=0 to give free-form feedback."
+            "Demo mode understands requests about columns and font size, "
+            "such as 'use 4 columns' or 'font 12 pt'."
         )
     return {"layout": layout, "allowed_edits": list(current["allowed_edits"]), "rules": rules}
 

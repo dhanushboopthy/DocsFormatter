@@ -30,6 +30,13 @@ def test_header_footer_and_watermark_bands_show_the_form_values(old_sample, comm
     assert "Watermark" in text
 
 
+def test_watermark_band_follows_the_choice(old_sample, committed_rulebook):
+    meta = metadata_for(old_sample)
+    text = lambda mode: visible_text(render_preview_html(committed_rulebook, meta, {**FORM, "watermark": mode}))  # noqa: E731
+    assert "Your watermark image on every page" in text("custom")
+    assert "No watermark" in text("none")
+
+
 def test_one_labelled_box_per_block_group_in_order(old_sample, committed_rulebook):
     meta = metadata_for(old_sample)
     page = render_preview_html(committed_rulebook, meta, FORM)
