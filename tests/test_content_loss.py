@@ -5,7 +5,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from builders import png, tbl
+from builders import tbl
 
 from app import pipeline
 from app.config import settings
@@ -76,15 +76,13 @@ def convert(tmp_path, skin_path, monkeypatch):
 
 
 PICTURE = p('<w:r><w:drawing><wp:inline><a:blip r:embed="rId9"/></wp:inline></w:drawing></w:r>')
-OLD_PICTURE = p('<w:r><w:pict><v:shape id="a"><v:imagedata r:id="rId9"/></v:shape></w:pict></w:r>')
 HEADER = f"<w:hdr {NS}><w:p>{t('Hill School. Copyright 2020')}</w:p></w:hdr>"
 HEADER_REF = '<w:sectPr><w:headerReference w:type="default" r:id="rId9"/></w:sectPr>'
 
 REFUSED = {
-    "picture": (dict(body=PICTURE * 2, rels=rel("rId9", "image", "media/a.png"), parts={"word/media/a.png": png(2, 2)}), "2 pictures"),
-    "old picture": (dict(body=OLD_PICTURE, rels=rel("rId9", "image", "media/a.png"), parts={"word/media/a.png": png(2, 2)}), "1 picture"),
-    "picture in a table": (dict(body=tbl(1, 1).replace("<w:p>", PICTURE + "<w:p>", 1), rels=rel("rId9", "image", "media/a.png"),
-                                parts={"word/media/a.png": png(2, 2)}), "1 picture"),
+    "picture left out": (dict(body=PICTURE * 2, rels=rel("rId9", "image", "media/a.png")), "2 pictures that are not in the file"),
+    "chart": (dict(body=p('<w:r><w:drawing><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId9"/></w:drawing></w:r>'),
+                   rels=rel("rId9", "chart", "charts/chart1.xml")), "1 chart or other embedded item"),
     "web link": (dict(body=p(f'<w:hyperlink r:id="rId9">{t("Our site")}</w:hyperlink>'),
                       rels=rel("rId9", "hyperlink", "https://example.com/", True)), "1 link"),
     "link inside": (dict(body=p(f'<w:hyperlink w:anchor="x">{t("See part 2")}</w:hyperlink>')), "1 link"),
@@ -117,9 +115,9 @@ def test_what_cannot_be_kept_is_refused_by_name(name, packet, convert):
 
 def test_everything_found_is_listed_together(packet, convert):
     note = p(t("Word") + '<w:r><w:footnoteReference w:id="2"/></w:r>')
-    made = dict(body=PICTURE + note, rels=rel("rId9", "image", "media/a.png"), parts={"word/media/a.png": png(2, 2)})
-    with pytest.raises(pipeline.InvalidUpload, match="1 picture and 1 footnote or endnote"):
-        convert(packet(**made))
+    link = p(f'<w:hyperlink w:anchor="x">{t("See part 2")}</w:hyperlink>')
+    with pytest.raises(pipeline.InvalidUpload, match="1 link and 1 footnote or endnote"):
+        convert(packet(link + note))
 
 
 KEPT = {

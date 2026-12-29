@@ -15,6 +15,7 @@ from lxml import etree
 
 from app.docx_parts import NS, W_NS, open_package, shows_something
 from app.numbering import Numbering
+from app.watermark import A_NS
 
 W = "{%s}" % W_NS
 
@@ -58,6 +59,8 @@ def _paragraph_facts(p: etree._Element) -> dict:
         "text": "".join(p.itertext()),
         "page_break": p.find(".//w:br[@w:type='page']", NS) is not None,
         "drawing": p.find(".//w:drawing", NS) is not None,
+        "picture": p.find(".//w:drawing//{%s}blip" % A_NS, NS) is not None,
+        "line": "".join(t.text or "" for t in p.iter(W + "t")),  # "text" has the numbers of a drawing's position too
         "shows": shows_something(p),
     }
 
@@ -67,7 +70,7 @@ def _classify_paragraph(f: dict, first_block: bool) -> str | None:
     if f["page_break"]:
         return "page_break"
     if f["drawing"]:
-        return "image"
+        return "numbered_item" if f["picture"] and (f["counts"] or _NUMBERED.match(f["line"])) else "image"
     if not f["text"].strip():
         return "numbered_item" if f["counts"] else "plain_text" if f["shows"] else None
     style = (f["style"] or "").replace(" ", "").lower()

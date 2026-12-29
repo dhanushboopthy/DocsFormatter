@@ -7,6 +7,7 @@ refused. Parts are only ever read into memory, never extracted to disk, so entry
 
 from __future__ import annotations
 
+import posixpath
 import zipfile
 import zlib
 from dataclasses import dataclass, field
@@ -81,6 +82,11 @@ def open_package(path: Path) -> Package:
         z.close()
         raise DocxError(f"The file is damaged: {bad} is corrupted.")
     return Package(path=Path(path), names=z.namelist(), _zip=z)
+
+
+def target_part(folder: str, target: str) -> str:
+    """The part a relationship points to; `folder` is that of the part it belongs to."""
+    return target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join(folder, target))
 
 
 _SHOWS = ("w:drawing", "w:pict", "w:object", "w:sym", "m:oMath")

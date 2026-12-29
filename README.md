@@ -128,6 +128,7 @@ app/
   validate_in.py     Input validation (zip, XML, encryption, macros, size)
   features.py        What a packet has that cannot be kept yet, so that it is refused
   numbering.py       Automatic numbers and bullets: reads them, and carries them into the result
+  pictures.py        Pictures: carries them into the result, and makes them fit the page
   fingerprint.py     Structure fingerprint: ordered block roles, no text
   rulebook_schema.py Closed JSON schema and hard floors
   rulebook_store.py  JSON file store, versions, draft/approved status

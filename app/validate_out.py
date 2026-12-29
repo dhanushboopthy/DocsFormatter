@@ -21,6 +21,7 @@ from pathlib import Path
 
 from lxml import etree
 
+from app import pictures
 from app.config import settings
 from app.docx_parts import NS, R_NS, W_NS, DocxError, open_package
 from app.edits import DEFAULT_COLLAPSE, apply_edits
@@ -214,6 +215,13 @@ def check_lists(input_docx: Path, output_docx: Path) -> list[str]:
     return []
 
 
+def check_pictures(input_docx: Path, output_docx: Path) -> list[str]:
+    """Every picture is there, unchanged and in the same order."""
+    if pictures.signature(input_docx) != pictures.signature(output_docx):
+        return ["the pictures of the output are not the same as in the original"]
+    return []
+
+
 def missing_old_text(input_docx: Path, output_docx: Path, applied_edits: list[str], rulebook: dict) -> list[str]:
     """Old paragraphs/cells that are neither in the output verbatim nor explained by a declared edit.
     Each output line can account for one Old line. For the reading order see check_order."""
@@ -327,6 +335,7 @@ def validate_output(input_docx: Path, output_docx: Path, applied_edits: list[str
         else:
             report.errors += check_order(input_docx, output_docx, applied_edits, rulebook)
         report.errors += check_lists(input_docx, output_docx)
+        report.errors += check_pictures(input_docx, output_docx)
     if not report.errors and with_pages:
         _add_pages(report, input_docx, output_docx, work_dir)
     report.ok = not report.errors

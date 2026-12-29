@@ -8,7 +8,8 @@ Template-package approach (docs/DESIGN.md section 5.2):
   - keep, swap or remove the headers' watermark picture as chosen on the form (app/watermark.py);
   - generate a new word/document.xml from the input content + rulebook rules;
   - keep the skin's sectPr (header/footer references) untouched;
-  - do not carry over the input's parts (so its embedded fonts are not carried either).
+  - of the input's parts, carry over only its lists (app/numbering.py) and pictures (app/pictures.py), so
+    its embedded fonts are not carried.
 
 Quick-POC scope: ops supported are set_paragraph_style, keep_with_next, side_by_side, drop_label,
 renumber (scheme "1)") and collapse_repeated_blanks. Other ops are skipped and reported.
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import copy
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -28,11 +30,14 @@ from app.edits import blanks_span, label_span, number_span
 from app.fingerprint import extract_blocks
 from app.numbering import PART as NUMBERING_PART
 from app.numbering import Carrier, Numbering
+from app.pictures import Carrier as PictureCarrier
+from app.pictures import Pictures
 from app.rulebook_schema import ALLOWED_EDIT_OPS
 from app.watermark import apply_watermark
 
 W = "{%s}" % W_NS
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
+CELL_PADDING = 216  # Word's own, left and right together, in twentieths of a point
 
 # Run formatting that fights the skin's styles; bold / italic / underline are kept.
 _STRIP_RUN_FORMAT = {"rFonts", "sz", "szCs", "color", "shd", "highlight", "lang", "kern", "position"}
@@ -55,6 +60,8 @@ class BodyResult:
     numbering_xml: bytes      # the skin's lists and the packet's
     applied_edits: list[str]  # allowed-edit ops that really changed content (used by validate_out)
     skipped_ops: list[str]    # ids of rules whose op is not supported yet
+    picture_parts: dict[str, bytes]  # the packet's pictures, and the skin's parts that list them
+    notes: list[str]          # what a person should look at in the result
 
 
 @dataclass
@@ -62,6 +69,7 @@ class TransformResult:
     output_path: Path
     applied_edits: list[str]
     skipped_ops: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
 
 # ---- text replacement across runs ------------------------------------------------------------
@@ -276,9 +284,10 @@ def _grid_table(paragraphs: list[etree._Element], columns: int, width: int) -> e
     return tbl
 
 
-def _group_side_by_side(items: list[tuple], width: int) -> list[etree._Element]:
+def _group_side_by_side(items: list[tuple], width: int, fit: Callable[[etree._Element, int], None]) -> list[etree._Element]:
     """items: ('p', element, columns|None) or ('tbl', element, None). Runs of 2+ paragraphs that
-    share a column count become one table; everything else is emitted as is."""
+    share a column count become one table; everything else is emitted as is. `fit` makes the pictures
+    of a paragraph fit its column."""
     out: list[etree._Element] = []
     i = 0
     while i < len(items):
@@ -288,6 +297,8 @@ def _group_side_by_side(items: list[tuple], width: int) -> list[etree._Element]:
             while j < len(items) and items[j][0] == "p" and items[j][2] == columns:
                 j += 1
             if j - i >= 2:
+                for item in items[i:j]:
+                    fit(item[1], width // columns - CELL_PADDING)
                 out.append(_grid_table([it[1] for it in items[i:j]], columns, width))
                 i = j
                 continue
@@ -315,13 +326,17 @@ def _text_size(rulebook: dict, styles: etree._Element) -> str | None:
     return None if normal is not None and normal.get(W + "val") == wanted else wanted
 
 
-def _set_margins(sect: etree._Element, rulebook: dict) -> int:
-    """Give the page the layout's margins. Returns the width left for text, in twentieths of a point."""
+def _set_margins(sect: etree._Element, rulebook: dict) -> tuple[int, int]:
+    """Give the page the layout's margins. Returns the width left for text and the height left for a picture,
+    in twentieths of a point. The height allows for the line spacing, which Word adds to a picture too."""
     margins = sect.find("w:pgMar", NS)
     for side, inches in rulebook.get("layout", {}).get("page", {}).get("margins_in", {}).items():
         if side in ("top", "right", "bottom", "left"):
             margins.set(W + side, str(round(inches * 1440)))
-    return int(sect.find("w:pgSz", NS).get(W + "w")) - int(margins.get(W + "left")) - int(margins.get(W + "right"))
+    size = sect.find("w:pgSz", NS)
+    width, height = (int(size.get(W + s)) - int(margins.get(W + a)) - int(margins.get(W + b))
+                     for s, a, b in (("w", "left", "right"), ("h", "top", "bottom")))
+    return width, height * 9 // 10
 
 
 def build_body(input_docx: Path, rulebook: dict, skin_parts: dict[str, bytes]) -> BodyResult:
@@ -332,6 +347,8 @@ def build_body(input_docx: Path, rulebook: dict, skin_parts: dict[str, bytes]) -
     pkg = open_package(input_docx)
     try:
         old_body, numbering = pkg.xml("word/document.xml").find("w:body", NS), Numbering.read(pkg)
+        pictures = PictureCarrier(Pictures(pkg), skin_parts)
+        pictures.carry(old_body)
     finally:
         pkg.close()
 
@@ -365,12 +382,15 @@ def build_body(input_docx: Path, rulebook: dict, skin_parts: dict[str, bytes]) -
     for child in list(skin_body):
         if child is not sect:
             skin_body.remove(child)
-    for el in _group_side_by_side(items, _set_margins(sect, rulebook)):
+    width, height = _set_margins(sect, rulebook)
+    for el in _group_side_by_side(items, width, lambda p, room: pictures.fit(p, room, height)):
+        pictures.fit(el, width, height)
         sect.addprevious(el)
 
     xml = etree.tostring(skin_root, xml_declaration=True, encoding="UTF-8", standalone=True)
     applied = sorted(ctx.applied & set(ALLOWED_EDIT_OPS))
-    return BodyResult(document_xml=xml, numbering_xml=ctx.carrier.xml(), applied_edits=applied, skipped_ops=ctx.skipped)
+    return BodyResult(document_xml=xml, numbering_xml=ctx.carrier.xml(), applied_edits=applied, skipped_ops=ctx.skipped,
+                      picture_parts=pictures.parts(), notes=pictures.notes())
 
 
 def transform(input_docx: Path, rulebook: dict, form: FormValues, skin: Path, dest: Path) -> TransformResult:
@@ -379,5 +399,6 @@ def transform(input_docx: Path, rulebook: dict, form: FormValues, skin: Path, de
     body = build_body(input_docx, rulebook, parts)
     parts["word/document.xml"] = body.document_xml
     parts[NUMBERING_PART] = body.numbering_xml
+    parts.update(body.picture_parts)
     write_package(parts, dest)
-    return TransformResult(output_path=dest, applied_edits=body.applied_edits, skipped_ops=body.skipped_ops)
+    return TransformResult(output_path=dest, applied_edits=body.applied_edits, skipped_ops=body.skipped_ops, notes=body.notes)

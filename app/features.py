@@ -1,7 +1,7 @@
 """What a packet contains that the conversion cannot keep yet.
 
-The result is built from the skin: the packet's paragraphs and tables move into it, but the parts they refer
-to (pictures, link addresses, notes, comments) and the packet's own page setup and headers do not.
+The result is built from the skin: the packet's paragraphs, tables, lists and pictures move into it, but not
+the other parts they refer to (link addresses, notes, comments), nor the packet's own page setup and headers.
 A packet that has any of these is refused with a list, never converted with something missing. When the
 transform learns to keep one of them, its line goes away here. Table of all features: docs/WORD_FEATURES.md.
 
@@ -10,14 +10,14 @@ Colours, highlighting, fonts and alignment are not listed: replacing them is wha
 
 from __future__ import annotations
 
-import posixpath
 import re
 from pathlib import Path
 
 from lxml import etree
 
 from app.docx_parts import NS as BASE_NS
-from app.docx_parts import R_NS, W_NS, Package, open_package
+from app.docx_parts import R_NS, W_NS, Package, open_package, target_part
+from app.pictures import PICTURE_TAGS, Pictures, floating_old
 
 W = "{%s}" % W_NS
 NS = {
@@ -25,7 +25,9 @@ NS = {
     "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
     "v": "urn:schemas-microsoft-com:vml",
 }
+A = "{%s}" % NS["a"]
 _PICTURE = ".//a:blip | .//v:imagedata"
+_DRAWING_LINKS = (A + "hlinkClick", A + "hlinkHover", A + "hlinkMouseOver")
 _NOT_A_BLOCK = {"p", "tbl", "sectPr", "bookmarkStart", "bookmarkEnd", "proofErr", "permStart", "permEnd"}
 _REFERENCE_FIELD = re.compile(r"\b(PAGEREF|REF|NOTEREF|TOC)\b|\bHYPERLINK\b.*\\l", re.I)
 _PAGE_NUMBER_ONLY = re.compile(r"(page|of|\d|\W)*", re.I)  # the skin has its own page number
@@ -38,7 +40,9 @@ def cannot_keep(docx: Path) -> list[str]:
         body = pkg.xml("word/document.xml").find("w:body", NS)
         blocks = sum(1 for el in body if isinstance(el.tag, str) and etree.QName(el).localname not in _NOT_A_BLOCK)
         found = [
-            _count(len(body.xpath(_PICTURE, namespaces=NS)), "picture"),
+            _count(Pictures(pkg).lost(body), "picture that is not in the file or is of an unknown kind",
+                   "pictures that are not in the file or are of an unknown kind"),
+            _count(floating_old(body), "floating picture in an old format", "floating pictures in an old format"),
             _count(_links(body), "link"),
             _count(_number(body, "footnoteReference", "endnoteReference"), "footnote or endnote", "footnotes or endnotes"),
             _count(_number(body, "commentReference"), "comment"),
@@ -70,16 +74,18 @@ def _number(body: etree._Element, *names: str) -> int:
 def _links(body: etree._Element) -> int:
     """Web links, and links and references to a place in the document (bookmarks are not kept)."""
     fields = [f.text or "" for f in body.iter(W + "instrText")] + [f.get(W + "instr", "") for f in body.iter(W + "fldSimple")]
-    return _number(body, "hyperlink") + sum(bool(_REFERENCE_FIELD.search(f)) for f in fields)
+    on_drawings = sum(any(True for _ in d.iter(*_DRAWING_LINKS)) for d in body.iter(W + "drawing"))
+    return _number(body, "hyperlink") + on_drawings + sum(bool(_REFERENCE_FIELD.search(f)) for f in fields)
 
 
 def _other_references(body: etree._Element) -> int:
     """Anything else that points at another part of the file: charts, diagrams, imported text."""
-    known = {W + "hyperlink", W + "headerReference", W + "footerReference", "{%s}blip" % NS["a"], "{%s}imagedata" % NS["v"]}
+    known = {W + "hyperlink", W + "headerReference", W + "footerReference", *_DRAWING_LINKS, *PICTURE_TAGS}
+    inside = {W + "object", A + "blip"}  # counted already; what a picture has inside is a second copy of it
     return sum(
         1 for el in body.iter(etree.Element)
         if el.tag not in known and any(name.startswith("{%s}" % R_NS) for name in el.attrib)
-        and not any(a.tag == W + "object" for a in el.iterancestors())
+        and not any(a.tag in inside for a in el.iterancestors())
     )
 
 
@@ -89,8 +95,7 @@ def _own_header(pkg: Package, body: etree._Element) -> bool:
         return False
     targets = {r.get("Id"): r.get("Target", "") for r in pkg.xml("word/_rels/document.xml.rels")}
     for ref in body.iter(W + "headerReference", W + "footerReference"):
-        target = targets.get(ref.get("{%s}id" % R_NS), "")
-        part = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join("word", target))
+        part = target_part("word", targets.get(ref.get("{%s}id" % R_NS), ""))
         if part not in pkg.names:
             continue
         root = pkg.xml(part)

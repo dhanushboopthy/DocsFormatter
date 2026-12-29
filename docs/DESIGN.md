@@ -173,7 +173,7 @@ content-flavoured roles such as `matching_item`, which can only be told apart by
 | `numbered_item` | starts with a number such as `12.` or `3)` (repeatable) |
 | `plain_text` | any other paragraph (repeatable) |
 | `table_<N>col` | a table with N columns (rows are ignored) |
-| `image`, `page_break` | a paragraph holding a drawing or a page break |
+| `image`, `page_break` | a paragraph holding a drawing or a page break; a numbered line with a picture in it stays `numbered_item` |
 | `other` | a table wider than 12 columns |
 
 Blank paragraphs produce no block. Looking at a paragraph's first characters to spot a number happens

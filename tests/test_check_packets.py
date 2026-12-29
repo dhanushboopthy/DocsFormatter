@@ -73,7 +73,7 @@ def test_missing_text_is_listed_and_the_file_is_not_handed_out(folder, tmp_path,
     shutil.copy(SECOND, folder / "a.docx")
     lost = OutputReport(ok=False, errors=["2 piece(s) of the original text are missing"], missing_text=["=1+1", "Two"])
     monkeypatch.setattr("app.pipeline.validate_output", lambda *a, **k: lost)
-    monkeypatch.setattr("app.pipeline.transform", lambda *a: type("R", (), {"applied_edits": [], "skipped_ops": []}))
+    monkeypatch.setattr("app.pipeline.transform", lambda *a: type("R", (), {"applied_edits": [], "skipped_ops": [], "notes": []}))
     assert script.main([str(folder)]) == 1
     row = report(tmp_path / "packets-checked")[0]
     assert row["Result"] == "Failed" and "missing" in row["Notes"]

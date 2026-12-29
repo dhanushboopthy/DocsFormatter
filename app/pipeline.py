@@ -89,6 +89,7 @@ def _convert(job: Job, rulebook: dict) -> None:
             input_path, output, result.applied_edits, rulebook, job.form, job.dir / "work",
             with_pages=settings.check_pages,
         )
+        out_report.warnings += result.notes
         if result.skipped_ops:
             out_report.warnings.append(f"{len(result.skipped_ops)} formatting rule(s) of this saved layout cannot be "
                                        "carried out yet, so the result may look different from what was planned.")
