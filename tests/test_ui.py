@@ -234,6 +234,14 @@ def test_a_bad_file_is_explained(page, tmp_path):
     expect(page.locator("#upload-status")).to_contain_text("not a valid Word file")
 
 
+def test_a_packet_with_something_that_cannot_be_kept_says_what(page, make_docx):
+    body = ('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:numPr>'
+            '<w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>First</w:t></w:r></w:p></w:body></w:document>')
+    upload(page, make_docx("list.docx", parts={"word/document.xml": body}))
+    expect(page.locator("#upload-status")).to_contain_text("1 automatically numbered or bulleted line, which the app cannot keep yet")
+    expect(page.locator("#packet-list li")).to_have_count(0)
+
+
 # ---- known layout ----------------------------------------------------------------------------------
 
 def test_known_layout_goes_straight_to_the_result(page, old_sample):

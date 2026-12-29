@@ -13,7 +13,7 @@ from pathlib import Path
 
 from lxml import etree
 
-from app.docx_parts import NS, W_NS, open_package
+from app.docx_parts import NS, W_NS, open_package, shows_something
 
 W = "{%s}" % W_NS
 
@@ -57,6 +57,7 @@ def _paragraph_facts(p: etree._Element) -> dict:
         "text": "".join(p.itertext()),
         "page_break": p.find(".//w:br[@w:type='page']", NS) is not None,
         "drawing": p.find(".//w:drawing", NS) is not None,
+        "shows": shows_something(p),
     }
 
 
@@ -67,7 +68,7 @@ def _classify_paragraph(f: dict, first_block: bool) -> str | None:
     if f["drawing"]:
         return "image"
     if not f["text"].strip():
-        return None
+        return "plain_text" if f["shows"] else None
     style = (f["style"] or "").replace(" ", "").lower()
     size = f["font_pt"] or 0
     if style == "heading1":

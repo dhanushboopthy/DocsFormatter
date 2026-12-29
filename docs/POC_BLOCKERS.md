@@ -30,6 +30,8 @@ Update the Status column as items close.
 ## Known limitations to state in the demo
 
 - One real sample pair; block-role heuristics tuned on two examples only.
+- Packets with pictures, links, automatic numbering, footnotes or their own header are refused for now, see
+  [WORD_FEATURES.md](WORD_FEATURES.md). How many real packets that concerns is not known yet.
 - LibreOffice page counts are approximate compared with Word.
 - Stack, JSON-file storage and the floors are assumptions until confirmed.
 - Upload limits, safe XML parsing, 24-hour clean-up on a server, individual accounts, a line of work that survives

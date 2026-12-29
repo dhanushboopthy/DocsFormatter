@@ -23,7 +23,7 @@ from pathlib import Path
 
 from lxml import etree
 
-from app.docx_parts import NS, W_NS, open_package, read_parts, write_package
+from app.docx_parts import NS, W_NS, has_leader, open_package, read_parts, shows_something, write_package
 from app.edits import blanks_span, label_span, number_span
 from app.fingerprint import extract_blocks
 from app.rulebook_schema import ALLOWED_EDIT_OPS
@@ -175,7 +175,7 @@ def _matching_rules(rules: list[dict], role: str):
 
 
 def _is_blank(p: etree._Element) -> bool:
-    return not _text(p).strip() and p.find(".//w:drawing", NS) is None and p.find(".//w:br", NS) is None
+    return not _text(p).strip() and p.find(".//w:br", NS) is None and not shows_something(p)
 
 
 def _clean_paragraph(p: etree._Element, style: str | None, keep_next: bool, spacing: dict[str, str]) -> None:
@@ -187,13 +187,16 @@ def _clean_paragraph(p: etree._Element, style: str | None, keep_next: bool, spac
             if etree.QName(child).localname in _STRIP_RUN_FORMAT:
                 rpr.remove(child)
     old = p.find("w:pPr", NS)
+    lines = []  # lines to write on are content, not formatting
     if old is not None:
+        lines = [e for e in (old.find("w:pBdr", NS), old.find("w:tabs", NS) if has_leader(p) else None) if e is not None]
         p.remove(old)
     ppr = etree.Element(W + "pPr")
     if style:
         etree.SubElement(ppr, W + "pStyle").set(W + "val", style)
     if keep_next:
         etree.SubElement(ppr, W + "keepNext")
+    ppr.extend(lines)  # Word wants borders and tabs here, before the spacing
     if not style:  # headings get their spacing from the style
         sp = etree.SubElement(ppr, W + "spacing")
         for k, v in spacing.items():

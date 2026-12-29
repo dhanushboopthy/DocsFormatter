@@ -83,6 +83,24 @@ def open_package(path: Path) -> Package:
     return Package(path=Path(path), names=z.namelist(), _zip=z)
 
 
+_SHOWS = ("w:drawing", "w:pict", "w:object", "w:sym", "m:oMath")
+
+
+def shows_something(p: etree._Element) -> bool:
+    """True for a paragraph without text that is still seen on the page: a drawing, symbol or formula, or a line
+    to write on, made with underlined spaces, a tab leader or a border."""
+    ns = {**NS, "m": "http://schemas.openxmlformats.org/officeDocument/2006/math"}
+    if any(p.find(f".//{tag}", ns) is not None for tag in _SHOWS) or p.find("w:pPr/w:pBdr/*", NS) is not None:
+        return True
+    underlined = p.xpath(".//w:r[w:rPr/w:u[not(@w:val='none')]][w:tab or w:t[string-length(.) > 0]]", namespaces=NS)
+    return bool(underlined) or (has_leader(p) and p.find(".//w:r/w:tab", NS) is not None)
+
+
+def has_leader(p: etree._Element) -> bool:
+    """The paragraph has a tab stop that draws dots or a line."""
+    return bool(p.xpath("w:pPr/w:tabs/w:tab[@w:leader and not(@w:leader='none')]", namespaces=NS))
+
+
 def read_parts(path: Path) -> dict[str, bytes]:
     """Read every part of a package into a name -> bytes mapping (for copying and editing)."""
     pkg = open_package(path)
