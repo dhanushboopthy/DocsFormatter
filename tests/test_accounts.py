@@ -354,7 +354,8 @@ def test_history_outlives_the_files_and_then_ends(old_sample, skin_path, monkeyp
     assert client.get("/api/packets").json() == []
 
 
-def test_history_shows_what_needs_a_review_and_skips_rejected_files(make_docx):
+def test_history_shows_what_needs_a_review_and_skips_rejected_files(skin_path, monkeypatch):
+    monkeypatch.setattr(settings, "skin_path", skin_path)
     client = person()
     upload(client, ROOT / "samples" / "second_example_suffixes.docx", name="Suffixes.docx")
     client.post("/api/jobs", files={"file": ("bad.docx", b"no")}, data={"level": "D", "subject": "ELA", "week": "1"})

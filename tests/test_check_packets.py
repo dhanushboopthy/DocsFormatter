@@ -19,7 +19,8 @@ spec.loader.exec_module(script)
 
 
 @pytest.fixture(autouse=True)
-def one_saved_layout(tmp_path, monkeypatch):
+def one_saved_layout(tmp_path, skin_path, monkeypatch):
+    monkeypatch.setattr(settings, "skin_path", skin_path)
     saved = tmp_path / "saved"
     saved.mkdir()
     shutil.copy(ROOT / "rulebooks" / "ela_prefix_spelling.v1.json", saved)
@@ -41,8 +42,7 @@ def report(out: Path) -> list[dict]:
         return list(csv.DictReader(f))
 
 
-def test_each_packet_is_converted_and_reported(folder, tmp_path, old_sample, skin_path, monkeypatch, one_saved_layout, capsys):
-    monkeypatch.setattr(settings, "skin_path", skin_path)
+def test_each_packet_is_converted_and_reported(folder, tmp_path, old_sample, one_saved_layout, capsys):
     before = settings.jobs_dir
     (folder / "Level B").mkdir()
     shutil.copy(old_sample, folder / "Level B" / "Week 7 prefixes.docx")
