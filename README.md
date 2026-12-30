@@ -193,6 +193,7 @@ app/
   numbering.py       Automatic numbers and bullets: reads them, and carries them into the result
   styles.py          What text gets from the styles of the packet, which the result does not have
   pictures.py        Pictures: carries them into the result, and makes them fit the page
+  tables.py          Tables: compares their rows, columns, merged cells and text with the original
   links.py           Links to web and email addresses: carries them into the result
   notes.py           Footnotes and endnotes: carries them into the note parts of the template
   relationships.py   The list beside a part that says where its links, pictures and notes are

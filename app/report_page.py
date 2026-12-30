@@ -1,7 +1,7 @@
 """The validation report of one packet as a web page to download, keep or print.
 
-It holds text of the packet (the lines that were changed or are missing), so it is made when asked for, from
-what is saved with the job, and is gone when the job is.
+It says what was checked and how much there is of everything, but has no text of the packet in it, only the name of the
+file. So it can be kept, or sent to whoever looks into a problem. The id leads to the entries in the log.
 """
 
 from __future__ import annotations
@@ -12,6 +12,11 @@ import time
 from app.jobs import Job
 
 WATERMARKS = {"default": "MATRIX SQUARE (default)", "custom": "Own image", "none": "None"}
+EDITS = {
+    "drop_label": "Labels such as \u201cDirections:\u201d were removed",
+    "renumber": "Typed numbers were written as 1) instead of 1.",
+    "collapse_repeated_blanks": "Several blanks in a row were cut to fewer",
+}
 
 # Nothing is loaded and no script runs, wherever the file is opened.
 _HEAD = """<!doctype html>
@@ -38,7 +43,8 @@ _HEAD = """<!doctype html>
   th { font-weight: 600; }
   tr { break-inside: avoid; }
   .facts th { width: 140px; }
-  .changes td { width: 50%; }
+  .contents th, .contents td { width: 25%; }
+  .contents :first-child { width: 50%; }
 </style>
 </head>
 <body>
@@ -65,6 +71,9 @@ def _facts(job: Job) -> str:
         facts.append(("Layout", f"{job.rulebook_id}, version {job.rulebook_version}{new}"))
     if report.get("made_at"):
         facts.append(("Checked", time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(report["made_at"]))))
+    facts.append(("Document ID", job.id))
+    if report.get("app_version"):  # not in reports from before December 2026
+        facts.append(("App version", report["app_version"]))
     if report.get("old_pages"):
         fewer = f", {report['page_reduction']:.0%} fewer" if report["page_reduction"] > 0 else ""
         facts.append(("Pages", f"{report['old_pages']} before, {report['new_pages']} after{fewer} "
@@ -76,24 +85,30 @@ def _facts(job: Job) -> str:
 def _checks(report: dict) -> str:
     def row(check: dict) -> str:
         css, word = ("ok", "Passed") if check["ok"] else ("bad", "Failed")
-        return (f'<tr><td>{html.escape(check["name"])}</td><td class="{css}">{word}</td>'
-                f'<td>{html.escape(check["detail"])}</td></tr>')
+        why = f'<br><span class="hint">{html.escape(check["detail"])}</span>' if check["detail"] else ""
+        return f'<tr><td>{html.escape(check["name"])}{why}</td><td class="{css}">{word}</td></tr>'
 
     checks = report.get("checks") or []
-    return "<h2>Checks</h2>" + _table("", ("Check", "Result", "Details"), [row(c) for c in checks]) if checks else ""
+    return "<h2>Checks</h2>" + _table("", ("Check", "Result"), [row(c) for c in checks]) if checks else ""
 
 
 def _list(title: str, items: list[str]) -> str:
     return f"<h2>{title}</h2><ul>{''.join(f'<li>{html.escape(i)}</li>' for i in items)}</ul>" if items else ""
 
 
+def _contents(report: dict) -> str:
+    rows = [_row(*line) for line in report.get("contents") or [] if any(line[1:])]
+    return "<h2>What is in the document</h2>" + _table("contents", ("", "Original", "Result"), rows) if rows else ""
+
+
 def _changes(report: dict) -> str:
-    changes = report.get("changes") or []
-    if not changes:
+    changed = report.get("changed_lines", len(report.get("changes") or []))  # until December 2026 the lines were kept
+    if not changed:
         return "<h2>Text changes</h2><p>None. All text is as in the original.</p>" if report["ok"] else ""
-    rows = [_row(c["before"], c["after"]) for c in changes]
-    return (f"<h2>Text changes ({len(changes)})</h2><p class=\"hint\">The layout asks for these. "
-            "All other text is as in the original.</p>" + _table("changes", ("Before", "After"), rows))
+    lines = "1 line was" if changed == 1 else f"{changed} lines were"
+    what = "".join(f"<li>{EDITS[e]}</li>" for e in report.get("edits") or [] if e in EDITS)
+    return (f"<h2>Text changes</h2><p>{lines} changed because the layout asks for it. All other text is as in the "
+            f"original.</p>" + (f"<ul>{what}</ul>" if what else ""))
 
 
 def render(job: Job) -> str:
@@ -104,8 +119,8 @@ def render(job: Job) -> str:
     problems = [] if report.get("checks") else report.get("errors", [])  # else they are in the list of checks
     return "".join([
         _HEAD, "<h1>Validation report</h1>", result, _facts(job), _checks(report), _list("Problems", problems),
-        _list("Text that is missing", report.get("missing_text", [])),
-        _list("Please look at", report.get("warnings", [])), _list("Adjusted to fit", report.get("adjusted", [])), _changes(report),
+        _contents(report), _list("Please look at", report.get("warnings", [])),
+        _list("Adjusted to fit", report.get("adjusted", [])), _changes(report),
         '<p class="hint" style="margin-top:28px">The checks compare the converted file with the original. They do not '
         "judge how a page looks: please look through the document once before you hand it out.</p></body></html>\n",
     ])

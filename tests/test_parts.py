@@ -16,7 +16,7 @@ PARTS = {
     "base": {"config", "files"},
     # Word files: reads, plans, converts and checks them.
     "engine": {
-        "docx_parts", "relationships", "styles", "numbering", "links", "notes", "pictures", "watermark", "edits", "roles",
+        "docx_parts", "relationships", "styles", "numbering", "links", "notes", "pictures", "tables", "watermark", "edits", "roles",
         "fingerprint", "features", "rulebook_schema", "transform", "describe", "planner", "ai_client", "validate_in",
         "validate_out", "brand",
     },

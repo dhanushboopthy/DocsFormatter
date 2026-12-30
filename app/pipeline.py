@@ -19,7 +19,7 @@ from pathlib import Path
 
 from app import audit, batches, features, files, history, pages, subjects, weeks
 from app.ai_client import AiError, build_metadata
-from app.config import settings
+from app.config import VERSION, settings
 from app.db import connect
 from app.describe import changes
 from app.fingerprint import build_fingerprint, extract_blocks
@@ -60,8 +60,11 @@ def _report_dict(report: OutputReport) -> dict:
         "new_pages": report.new_pages,
         "page_reduction": report.page_reduction,
         "checks": report.checks,
-        "changes": report.changes,
+        "contents": report.contents,
+        "edits": report.edits,
+        "changed_lines": report.changed_lines,
         "made_at": time.time(),
+        "app_version": VERSION,
     }
 
 

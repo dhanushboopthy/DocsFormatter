@@ -16,7 +16,7 @@ from pathlib import Path
 
 from lxml import etree
 
-from app import links, notes, pictures
+from app import links, notes, pictures, tables
 from app.docx_parts import NS, R_NS, W_NS, DocxError, open_package
 from app.edits import DEFAULT_COLLAPSE, apply_edits
 from app.numbering import signature
@@ -37,8 +37,11 @@ class OutputReport:
     old_pages: int | None = None
     new_pages: int | None = None          # as counted by app/page_maker: approximate
     page_reduction: float | None = None
-    checks: list[dict] = field(default_factory=list)   # {"name", "ok", "detail"}, for the validation report
-    changes: list[dict] = field(default_factory=list)  # {"before", "after"} of each line a declared edit changed
+    # The rest is for the validation report, which has no text of the packet in it.
+    checks: list[dict] = field(default_factory=list)   # {"name", "ok", "detail"}
+    contents: list[tuple[str, int, int]] = field(default_factory=list)  # what is in it, how many before and after
+    edits: list[str] = field(default_factory=list)     # the declared edits that changed something
+    changed_lines: int = 0                             # how many lines they changed
 
     def add(self, name: str, errors: list[str], detail: str = "") -> None:
         self.errors += errors
@@ -175,6 +178,15 @@ def check_structure(input_docx: Path, output_docx: Path) -> list[str]:
     return errs
 
 
+def check_tables(input_docx: Path, output_docx: Path) -> list[str]:
+    """Every table has the rows, columns and merged cells it had, and each cell its own text."""
+    changed = tables.not_kept(tables.signature(input_docx), tables.signature(output_docx))
+    if not changed:
+        return []
+    which = f"table {changed[0]}" if len(changed) == 1 else f"tables {', '.join(map(str, changed))}"
+    return [f"{which} of the original did not keep the same rows, columns, merged cells and text in each cell"]
+
+
 # ---- content rule (decision D2) --------------------------------------------------------------
 
 def _collapse_args(rulebook: dict) -> tuple[int, int]:
@@ -208,10 +220,13 @@ def check_order(input_docx: Path, output_docx: Path, applied_edits: list[str], r
     return []
 
 
-def changed_lines(input_docx: Path, output_docx: Path) -> list[dict]:
-    """The lines that a declared edit changed, before and after. Only for an output that passed check_order."""
-    old, new = ([line for t in _paragraph_texts(docx) if (line := _norm(t))] for docx in (input_docx, output_docx))
-    return [{"before": before, "after": after} for before, after in zip(old, new) if before != after]
+def _lines(docx: Path) -> list[str]:
+    return [line for t in _paragraph_texts(docx) if (line := _norm(t))]
+
+
+def count_changed_lines(input_docx: Path, output_docx: Path) -> int:
+    """How many lines the declared edits changed. Only for an output that passed check_order."""
+    return sum(before != after for before, after in zip(_lines(input_docx), _lines(output_docx)))
 
 
 def check_lists(input_docx: Path, output_docx: Path) -> list[str]:
@@ -267,28 +282,36 @@ def missing_old_text(input_docx: Path, output_docx: Path, applied_edits: list[st
 
 # ---- the whole report --------------------------------------------------------------------------
 
+def _contents(input_docx: Path, output_docx: Path) -> list[tuple[str, int, int]]:
+    """What the packet holds, and how much of it is in the result."""
+    old_tables = tables.signature(input_docx)
+    kept = len(old_tables) - len(tables.not_kept(old_tables, tables.signature(output_docx)))
+    counted = (("Lines of text", _lines), ("Automatic numbers and bullets", signature), ("Pictures", pictures.signature),
+               ("Links", _links), ("Footnotes and endnotes", notes.signature))
+    found = [(name, len(of(input_docx)), len(of(output_docx))) for name, of in counted]
+    return [found[0], ("Tables", len(old_tables), kept), *found[1:]]
+
+
 def validate_output(input_docx: Path, output_docx: Path, applied_edits: list[str], rulebook: dict,
                     form: dict) -> OutputReport:
     report = OutputReport()
     report.add("The file is a complete Word document", check_package(output_docx))
     if not report.errors:
         report.add("Header, footer and watermark are as chosen", check_header_footer(output_docx, form))
-        report.add("No table or image is missing", check_structure(input_docx, output_docx),
-                   f"Tables in the original: {_count(input_docx, 'tbl')}")
+        report.add("No table or image is missing", check_structure(input_docx, output_docx))
+        report.add("Tables have the same rows, columns and merged cells", check_tables(input_docx, output_docx))
         report.missing_text = missing_old_text(input_docx, output_docx, applied_edits, rulebook)
-        lines = sum(1 for t in _paragraph_texts(input_docx) if t.strip())
         report.add("All text of the original is there",
                    [f"{len(report.missing_text)} piece(s) of the original text are missing from the output"]
-                   if report.missing_text else [], f"Lines of text compared: {lines}")
+                   if report.missing_text else [])
         if not report.missing_text:
             wrong_order = check_order(input_docx, output_docx, applied_edits, rulebook)
             report.add("The text is in the same order, and nothing was added", wrong_order)
             if not wrong_order:
-                report.changes = changed_lines(input_docx, output_docx)
+                report.edits, report.changed_lines = applied_edits, count_changed_lines(input_docx, output_docx)
         report.add("Automatic numbers and bullets are the same", check_lists(input_docx, output_docx))
         report.add("Pictures are the same and in the same order", check_pictures(input_docx, output_docx))
-        report.add("Links lead to the same addresses", check_links(input_docx, output_docx),
-                   f"Links in the original: {len(_links(input_docx))}")
-        report.add("Footnotes and endnotes are the same", check_notes(input_docx, output_docx),
-                   f"Notes in the original: {len(notes.signature(input_docx))}")
+        report.add("Links lead to the same addresses", check_links(input_docx, output_docx))
+        report.add("Footnotes and endnotes are the same", check_notes(input_docx, output_docx))
+        report.contents = _contents(input_docx, output_docx)
     return report
