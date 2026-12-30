@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import shutil
 import threading
 from collections.abc import Callable
@@ -19,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 
-from app import pipeline
+from app import files, pipeline
 from app.ai_client import AiError
 from app.config import settings
 from app.jobs import Job, load_job, save_job
@@ -27,8 +26,8 @@ from app.jobs import Job, load_job, save_job
 log = logging.getLogger(__name__)
 
 WAITING, WORKING = "waiting", "working"
-CRASHED = "Something went wrong while working on this packet. Your file is still here. Please try again."
-INTERRUPTED = "The server was restarted before this packet was finished. Please try again."
+CRASHED = "Something went wrong while working on this document. Your file is still here. Please try again."
+INTERRUPTED = "The server was restarted before this document was finished. Please try again."
 
 inline = False  # tests: do the work inside the request
 
@@ -84,7 +83,7 @@ def submit(job_id: str, check: Callable[[Job], object], action: Callable[[Job], 
     feedback go first. Returns the packet as it is meanwhile."""
     with _lock:
         if job_id in _line:
-            raise pipeline.StateError("This packet is already being worked on.")
+            raise pipeline.StateError("This document is already being worked on.")
         _line[job_id] = WAITING
     try:
         job = load_job(settings.jobs_dir, job_id)  # read inside the line: a click just before may have changed it
@@ -92,8 +91,8 @@ def submit(job_id: str, check: Callable[[Job], object], action: Callable[[Job], 
         job.notice = None
         save_job(job)
         tmp = job.dir / "undo.json.tmp"
-        shutil.copyfile(job.dir / "job.json", tmp)
-        os.replace(tmp, job.dir / "undo.json")
+        files.patiently(lambda: shutil.copyfile(job.dir / "job.json", tmp))
+        files.replace(tmp, job.dir / "undo.json")
         if inline:
             _work(job_id, job.dir, action)
         else:
@@ -111,13 +110,28 @@ def at_once(job_id: str, action: Callable[[Job], object]) -> Job:
     runs, any other action on this packet is refused, so two clicks cannot both count."""
     with _lock:
         if job_id in _line:
-            raise pipeline.StateError("This packet is being updated. Please wait for the new result.")
+            raise pipeline.StateError("This document is being updated. Please wait for the new result.")
         _line[job_id] = WORKING
     try:
         action(load_job(settings.jobs_dir, job_id))  # read again: a click just before may have changed it
     finally:
         _leave(job_id)
     return load(job_id)
+
+
+def remove(job_id: str) -> None:
+    """Delete the files of a packet, if there still are any. Not while it is in line: the work would fail halfway.
+    `job_id` is one we made (a job that was loaded, or a line of the history)."""
+    with _lock:
+        if job_id in _line:
+            raise pipeline.StateError("This document is still being worked on. You can delete it when that is done.")
+        _line[job_id] = WORKING
+    try:
+        files.patiently(lambda: shutil.rmtree(Path(settings.jobs_dir) / job_id))
+    except FileNotFoundError:
+        pass
+    finally:
+        _leave(job_id)
 
 
 def _next() -> None:
@@ -159,7 +173,7 @@ def _put_back(job_dir: Path, notice: str) -> None:
         data = json.loads(undo.read_text()) | {"notice": notice}
         tmp = job_dir / "undo.json.tmp"
         tmp.write_text(json.dumps(data, indent=2) + "\n")
-        os.replace(tmp, job_dir / "job.json")
+        files.replace(tmp, job_dir / "job.json")
         undo.unlink()
         pipeline.tidy(load_job(job_dir.parent, job_dir.name))
     except FileNotFoundError:  # already done: the action itself had succeeded, only tidying up failed

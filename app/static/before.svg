@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 170 220">
+  <!-- A plain worksheet, drawn: beside after.svg it shows what the app does, without anybody's document. -->
+  <path fill="#fff" d="M0 0h170v220H0z"/>
+  <path fill="#5d6678" d="M20 22h62v4H20zm0 60h40v3.500H20zm0 70h46v3.500H20z"/>
+  <path fill="#c3cad6" d="M20 36h130v2.500H20zm0 9h112v2.500H20zm0 9h124v2.500H20zm0 9h70v2.500H20zm0 77h96v2.500H20zm0 24h104v2.500H20zm0 10h88v2.500H20zm0 10h110v2.500H20zm0 10h76v2.500H20z"/>
+  <path fill="none" stroke="#8e98aa" stroke-width=".8" d="M20 93h130v36H20zm0 12h130M20 117h130M63 93v36m44-36v36"/>
+</svg>

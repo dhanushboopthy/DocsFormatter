@@ -73,7 +73,7 @@ Open `/healthz`. It names what is wrong:
 |---|---|
 | No answer at all | The server or the app is down: `docker compose ps`, `docker compose logs --tail 50 app` |
 | `skin` | `skin/template.docx` is missing |
-| `libreoffice` | The image is not complete: build it again |
+| `page_maker` | LibreOffice is missing, so the image is not complete: build it again |
 | `disk` | Less than 1 GB is free: `docker system df`, `docker image prune` |
 | `backup` | No daily backup for two days: see the log of `app` |
 | `offsite_backup` | Backups were not stored for two days: see the log of `offsite` |

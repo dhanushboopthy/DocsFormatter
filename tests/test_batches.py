@@ -12,7 +12,7 @@ from test_accounts import person
 
 from app import accounts, db, worker
 from app.ai_client import AiError
-from app.ai_client import draft_rulebook as real_draft
+from app.planner import draft_rulebook as real_draft
 from app.config import settings
 from app.main import app
 
@@ -65,7 +65,6 @@ def statuses(client):
 
 
 def save_layout(client, job_id):
-    assert client.post(f"/api/jobs/{job_id}/preview/approve").json()["state"] == "OUTPUT_VALIDATED"
     assert client.post(f"/api/jobs/{job_id}/output/approve").status_code == 200
 
 
@@ -79,19 +78,19 @@ def test_one_review_covers_every_packet_with_the_same_new_layout(client, old_sam
     assert lines(client)["b.docx"]["problem"] == "Same new layout as a.docx."
     assert len(plans) == 1  # a paid request
 
-    client.post(f"/api/jobs/{first['id']}/preview/approve")
-    assert statuses(client)["b.docx"] == "Waiting for review"  # the real result is not accepted yet
+    client.get(first["downloads"]["docx"])  # looking at the Word file is not accepting it
+    assert statuses(client)["a.docx"] == "Needs review" and statuses(client)["b.docx"] == "Waiting for review"
     client.post(f"/api/jobs/{first['id']}/output/approve")
     assert set(statuses(client).values()) == {"Ready"} and len(plans) == 1
 
 
-def test_a_packet_others_wait_for_says_so_until_its_layout_is_saved(client):
+def test_a_packet_others_wait_for_says_so_until_it_is_approved(client):
     first = add(client, SECOND, "a.docx").json()
     add(client, SECOND, "b.docx")
     add(client, SECOND, "c.docx")
-    client.post(f"/api/jobs/{first['id']}/preview/approve")
     line = lines(client)["a.docx"]
-    assert (line["status"], line["holds"]) == ("Ready", 2) and "Save its layout" in line["problem"]
+    assert (line["status"], line["holds"]) == ("Needs review", 2)
+    assert line["problem"] == "Approve it to convert the 2 documents that wait for it."
     client.post(f"/api/jobs/{first['id']}/output/approve")
     assert all(p["holds"] == 0 and p["problem"] is None for p in lines(client).values())
 
@@ -111,10 +110,10 @@ def test_looking_at_a_batch_reads_each_packet_once(client, monkeypatch):
 
 def test_packets_outside_the_batch_do_not_wait(client, plans):
     add(client, SECOND, "a.docx")
-    assert add(client, SECOND, "b.docx", batch="cd" * 16).json()["state"] == "PREVIEW_PENDING"
+    assert add(client, SECOND, "b.docx", batch="cd" * 16).json()["to_review"] is True
     alone = client.post("/api/jobs", files={"file": ("c.docx", SECOND.read_bytes())},
                         data={"level": "D", "subject": "ELA", "week": "1"}).json()
-    assert alone["state"] == "PREVIEW_PENDING" and alone["batch"] is None and len(plans) == 3
+    assert alone["to_review"] is True and alone["batch"] is None and len(plans) == 3
 
 
 def test_when_the_first_packet_is_gone_another_can_take_over(client):
@@ -123,7 +122,7 @@ def test_when_the_first_packet_is_gone_another_can_take_over(client):
     shutil.rmtree(settings.jobs_dir / first["id"])
     line = lines(client)["b.docx"]
     assert (line["status"], line["can_retry"]) == ("Not finished", True)
-    assert client.post(f"/api/jobs/{second['id']}/retry").json()["state"] == "PREVIEW_PENDING"
+    assert client.post(f"/api/jobs/{second['id']}/retry").json()["to_review"] is True
 
 
 def test_others_wait_while_the_ai_is_down_and_go_on_later(client, monkeypatch):
@@ -166,7 +165,7 @@ def test_the_zip_holds_every_ready_packet_once(client, old_sample):
     for name, week in (("Prefixes.docx", "1"), ("prefixes.docx", "1"), ("Prefixes.docx", "2"), ("new.docx", "1")):
         add(client, SECOND if name == "new.docx" else old_sample, name, week)
     r = client.get(f"/api/batches/{BATCH}/packets.zip")
-    assert r.status_code == 200 and "Packets.zip" in r.headers["content-disposition"]
+    assert r.status_code == 200 and "Documents.zip" in r.headers["content-disposition"]
     assert int(r.headers["content-length"]) == len(r.content)
     with zipfile.ZipFile(io.BytesIO(r.content)) as z:
         assert z.namelist() == ["Prefixes - Level D - Week 1.docx", "prefixes - Level D - Week 1 (2).docx",
@@ -198,7 +197,7 @@ def test_a_batch_belongs_to_one_person(old_sample, monkeypatch):
     for path in (f"/api/batches/{BATCH}", f"/api/batches/{BATCH}/packets.zip"):
         assert lee.get(path).status_code == 404
     # The same id, guessed or by chance: two separate batches.
-    assert add(lee, SECOND, "mine.docx").json()["state"] == "PREVIEW_PENDING"
+    assert add(lee, SECOND, "mine.docx").json()["to_review"] is True
     assert set(lines(lee)) == {"mine.docx"} and set(lines(dana)) == {"a.docx"}
 
 
@@ -220,8 +219,6 @@ def test_uploading_together_plans_a_layout_only_once(monkeypatch, plans):
 
         assert settled() == ["Needs review"] + ["Waiting for review"] * 5 and len(plans) == 1
         first = next(j["id"] for j in jobs if lines(client)[j["file_name"]]["status"] == "Needs review")
-        client.post(f"/api/jobs/{first}/preview/approve")
-        settled()
         client.post(f"/api/jobs/{first}/output/approve")
         assert settled() == ["Ready"] * 6 and len(plans) == 1
 

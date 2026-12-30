@@ -60,10 +60,11 @@ Non-goals (POC)
 |---|---|---|
 | U1 | Level (K/A/B/C/D), Subject and Week come from an upload form | User |
 | U2 | Same watermark and branding images for all levels | User |
-| U3 | About 30% page reduction is a **warning**, not a hard failure; spacing has hard floors | User |
+| U3 | About 30% page reduction is a goal, not a hard failure, and since December 2026 not shown to users; spacing has hard floors | User |
 | U4 | ~~ELA only~~ Subject is typed freely (ELA and earlier subjects are suggested) and shown in the header exactly as typed; ELA is no longer shown as "English" | User |
 | U5 | LLM via OpenRouter (OpenAI-compatible), key in `OPENROUTER_API_KEY` | User |
-| U6 | Preview before applying a new rulebook is a **placeholder** (structure-only) preview | User |
+| U6 | ~~Preview before applying a new rulebook is a **placeholder** (structure-only) preview~~ Since December 2026 a new layout is converted at once, and the user compares the real pages side by side: one review instead of two | User, client |
+| U7 | No technical details on the pages people see; nothing but the file is asked for at upload; the watermark is chosen on the finished document | Client |
 | D1 | Keep the original, one-module-per-concern layout (about 12 files) | Review |
 | D2 | "No content lost" = explicit **allowed-edit rules**, enforced by `validate_out` | Review |
 | D3 | Fingerprint = ordered **block roles** with tolerance for counts, no text | Review |
@@ -88,32 +89,48 @@ Non-goals (POC)
  rulebook_store.lookup(fingerprint, status=approved)
     │ hit                                         │ miss
     │                                             ▼
-    │                         ai_client.draft_rulebook(metadata only)
-    │                                             │ JSON (untrusted)
+    │                         planner.draft_rulebook(metadata only), by rules, no AI
     │                                             ▼
     │                         rulebook_schema.validate ──fail──► clear error, upload kept, "Try again"
     │                                             ▼
-    │                         preview (placeholders) ◄──── chat feedback ──┐
-    │                                             │ user: "OK"             │ revise
-    │                                             ▼                        │
-    │                         (draft kept in the job) ──approve──► saved as DRAFT ─┘
+    │                         draft kept in the job
     ▼◄────────────────────────────────────────────┘
- transform (skin + rulebook + form values)
-    ▼
- validate_out ──fail──► error + diagnostics, output withheld
-    ▼
- User sees real output (download + local rendered view)
-    │ miss path only: "Looks good" ─► rulebook promoted to APPROVED
-    │ not happy ─► chat ─► revise rulebook ─► re-run transform
-    ▼
- download
+ transform (skin + rulebook + form values) ◄──────────────────────────────┐
+    ▼                                                                      │
+ validate_out ──fail──► error + diagnostics, output withheld              │
+    ▼                                                                      │
+ miss path only: the user compares the pages, before and after            │
+    │ "Approve" ─► rulebook saved as APPROVED                              │
+    │ not happy ─► chat ─► revise the draft ───────────────────────────────┤
+    ▼                                                                      │
+ finished: download as Word or PDF                                        │
+    │ another watermark, level, subject or week ───────────────────────────┘
 ```
 
-Job states: `UPLOADED → VALIDATED → FINGERPRINTED → (RULEBOOK_DRAFTING → PREVIEW_PENDING →
-PREVIEW_APPROVED)? → TRANSFORMED → OUTPUT_VALIDATED → DELIVERED`, plus `FAILED` with a reason, and `REJECTED` when the
-person does not want a new layout.
+Job states: `UPLOADED → VALIDATED → FINGERPRINTED → (RULEBOOK_DRAFTING)? → TRANSFORMED → OUTPUT_VALIDATED →
+DELIVERED`, plus `FAILED` with a reason, and `REJECTED` when the person does not want a new layout. `PREVIEW_PENDING` and
+`PREVIEW_APPROVED` are from before December 2026: such a packet offers "Try again".
 
 ## 5. Architecture
+
+### 5.0 The parts
+
+It is not decided yet whether the client gets a website, a container or a program for Windows. So the app is made of
+independent parts, and only the last line differs between the three. A part uses only the parts named in the last
+column. `tests/test_parts.py` holds the list of files of each part and fails when one reaches into a part it should not.
+
+| Part | What it does | Uses |
+|---|---|---|
+| Engine | Reads, plans, converts and checks Word files: a file in, a file and a report out | - |
+| Page maker (`page_maker/`) | Makes PDFs with Word or LibreOffice, and pictures of their pages | - |
+| Storage | Jobs, layouts, people, history, backups. The only part with database commands | Engine |
+| Work | One document from upload to approval, and the line of documents that wait | The three above |
+| Server | Web addresses, sign-in, health check | All above |
+| Screens (`static/`) | What people see. Knows only the web addresses in section 10 | - |
+| Start | **Website and container:** `uvicorn app.main:app` (`Dockerfile`, `deploy/`). **Windows:** `desktop.py` | Server |
+
+All of them read their settings from `config.py`. Another program for the PDFs is one more file in `page_maker/`; another
+database changes only the storage part.
 
 ### 5.1 Modules (D1: original layout)
 
@@ -122,17 +139,23 @@ person does not want a new layout.
 | `main.py` | FastAPI routes (thin), serves `static/`; maps pipeline errors to HTTP (400, 404, 409, 422) |
 | `config.py` | Env vars, floors, paths, switches (`CHECK_PAGES`, `AI_MOCK`) |
 | `jobs.py` | One directory per upload; state saved as `job.json` (no cleanup in the POC) |
-| `pipeline.py` | **Orchestration** of one upload: validate, fingerprint, lookup or AI draft, preview/chat/approve, convert, validate output. The only place a rulebook is promoted |
+| `pipeline.py` | **Orchestration** of one upload: validate, fingerprint, lookup or new plan, convert, validate output, chat/approve, later changes of watermark and header. The only place a rulebook is promoted |
 | `docx_parts.py` | Open a package, read/write parts (`open_package`, `read_parts`, `write_package`). Shared by every other module |
 | `validate_in.py` | Input checks (section 7) |
 | `fingerprint.py` | Document to ordered block roles and a hash (section 6) |
 | `edits.py` | The three content edits as pure text rules; shared by `transform` and `validate_out` so they cannot disagree |
 | `rulebook_schema.py` | Rulebook validation: closed keys, ranges, floors, allowed-edit registry |
 | `rulebook_store.py` | `rulebooks/<id>.v<N>.json` files, never edited; status via a sidecar file; lookup by fingerprint |
-| `ai_client.py` | Metadata builder, mock generator, OpenRouter calls (draft and revise). The model never builds the envelope |
-| `preview.py` | Rulebook plus metadata to a placeholder preview (HTML, no document text) |
+| `roles.py` | What each line is (section 6.1), only by rules |
+| `planner.py` | Plans a new layout by rules, and changes it as the user asks: with the AI if there is a key, else by rules |
+| `ai_client.py` | Metadata builder, rulebook envelope, OpenRouter call for a change. The model never builds the envelope |
+| `describe.py` | A rulebook in words, and what a change made different (no document text) |
+| `page_maker/` | A Word file to PDF, with Word or LibreOffice; counts the pages of a PDF and draws them |
+| `pages.py` | The before and after pages of a job: has both PDFs made and counted, and a page drawn when someone looks at it |
+| `header.py`, `brand.py` | Level, subject and week for an upload that does not say them; the client's logo and watermark from the skin |
 | `transform.py` | Header/footer values, body builder, declared edits; writes the output `.docx` from the skin |
-| `validate_out.py` | Output checks (section 8), LibreOffice conversion and page counts |
+| `validate_out.py` | Output checks (section 8), except the page counts |
+| `desktop.py` | Starts the server and its pages as a program on one computer (docs/WINDOWS.md) |
 | `scripts/make_second_example.py` | Generates the synthetic Example 2 packet in `samples/` |
 
 ### 5.2 Template package (D6)
@@ -160,18 +183,19 @@ We would patch XML anyway, so we work on XML directly and use one small helper (
 ### 6.1 Block roles
 
 The document body is parsed into an ordered list of blocks. Each block gets one **role** from a
-closed set, based on style, position, formatting and shape, **never on the words**.
+closed set, by the rules in `app/roles.py`: from its style, position, formatting and shape, compared with the size of
+the ordinary text of the same document. Of the words only the label "Directions:" and the way a line is numbered count.
 
 The role set was cut down to **shape-only** roles after inspecting the sample (the first draft had 19
 content-flavoured roles such as `matching_item`, which can only be told apart by reading text):
 
 | Role | Detected from |
 |---|---|
-| `title` | a `Heading1` that is the first block |
-| `section_heading` | `Heading1`, or bold at 16 pt or more (the sample has "fake headings" with no style) |
-| `subsection_heading` | `Heading2` |
-| `directions` | bold at exactly 13 pt, not a heading |
-| `numbered_item` | starts with a number such as `12.` or `3)` (repeatable) |
+| `title` | Word's Title or Heading 1 at the start, or the largest bold line there. Up to two short lines, such as a name, may stand above it |
+| `section_heading` | Heading 1, also through a style of their own; or a short bold line at least 2 pt larger than the text |
+| `subsection_heading` | Heading 2 to 9; a smaller size of heading; or a short bold line in the size of the text that stands alone and is no sentence, label or repeated word |
+| `directions` | starts with "Directions:" or "Instructions:" in any size, or looks like the lines that do |
+| `numbered_item` | numbered by Word, or starts like `12.`, `3)`, `(3)`, `3:`, `#3`, `Q3.` (repeatable). `A.` and `a)` are answers to choose from, so ordinary text |
 | `plain_text` | any other paragraph (repeatable) |
 | `table_<N>col` | a table with N columns (rows are ignored) |
 | `image`, `page_break` | a paragraph holding a drawing or a page break; a numbered line with a picture in it stays `numbered_item` |
@@ -187,9 +211,11 @@ locally; only the role name is kept.
 - A repeating **pair** of repeatable entries (a question plus its answer lines, repeated) collapses to
   one `[a+/b+]+` entry. Headings are never collapsed, so two sections stay two sections.
 - Matching is **equality** of the collapsed sequences. Any difference is a miss.
-- Stored as the sequence plus its SHA-256. The sample reduces from 174 blocks to 50 entries.
+- Stored as the sequence plus its SHA-256. The sample reduces from 174 blocks to 51 entries.
 
 ### 6.3 Metadata sent to the LLM
+
+It is sent only when a user writes a change in the box and a key is set. New layouts are planned here, without an AI.
 
 `ai_client.build_metadata()` returns only: the role sequence and counts per role, table sizes
 (`rows`, `columns`), the font sizes found per role, the style ids that are on a fixed allow-list
@@ -236,12 +262,18 @@ plain-language messages.
    Failures list the missing text. `check_order` then refuses text that is added or in another order.
    Automatic numbers, pictures, link addresses and notes are each compared with the Old too (`check_lists`,
    `check_pictures`, `check_links`, `check_notes`).
-5. LibreOffice converts both files to PDF (plain timeout `LO_TIMEOUT_S`; the process group is killed on a
-   hang); page counts are read from the PDFs. `CHECK_PAGES=0` skips this step.
-6. Page saving: `1 - new/old` is reported. Below `PAGE_REDUCTION_TARGET` (30%) is a **warning**, labelled
-   **approximate** (LibreOffice paginates differently from Word).
+5. After these checks, `pages.py` has the page maker convert both files to PDF (time limit `LO_TIMEOUT_S`; the program
+   and what it started are ended on a hang); page counts are read from the PDFs, and the pages people compare are made
+   from them. The PDF of the original is kept (`work/before.pdf`), so later rounds convert only the result.
+   `CHECK_PAGES=0` skips this step.
+6. Page saving: `1 - new/old`, **approximate** (LibreOffice paginates differently from Word). It is in the report. The
+   target (`PAGE_REDUCTION_TARGET`, 30%) is ours, not the user's: only `scripts/check_packets.py` mentions it.
 
-The person can download the report (`report_page.py`): each check with its result, page counts, what to look at,
+What was changed to make things fit (a picture made smaller, a table narrowed) is in the report only. What a person
+should look at, such as a floating text box that may cover text, is also shown with the result, as a neutral note.
+
+There is a report (`report_page.py`), offered in the page only when a packet failed, as the client wants no technical
+details; `GET /api/jobs/{id}/report.html` has it for every packet: each check with its result, page counts, what to look at,
 missing text, and every line that a declared edit changed, before and after. It holds text of the packet, so it is
 only for its owner and is deleted with the packet.
 
@@ -251,16 +283,16 @@ A failing report means the output file is deleted and never offered. Measured on
 ## 9. Rulebook lifecycle (D4, D5)
 
 ```
- (AI draft) ─► valid? ─► kept in the job ─► user approves the preview ─► saved as DRAFT
-                 │ no            │ chat (v+1)                              │
-                 ▼               ▼                                         ▼
-          error, "Try again"  new draft, new preview       real conversion ─► user approves output ─► APPROVED
-                                                                           │ chat (new stored version, re-convert)
+ (new plan) ─► valid? ─► kept in the job, converted ─► user approves the pages ─► saved as APPROVED
+                 │ no                 ▲        │ chat
+                 ▼                    └────────┘ new draft, converted again
+          error, "Try again"
 ```
 
 - Only `APPROVED` rulebooks are auto-applied for future uploads (`lookup_approved`).
-- A draft is stored only after the preview is approved, and promoted **only** by `pipeline.approve_output`.
-  An abandoned job never leaves an approved rulebook.
+- A draft is stored and promoted **only** by `pipeline.approve_output`. An abandoned job leaves no file behind.
+- An admin can give a layout a name (table `layout_names`). Without one it is "Layout 2". The Manage page draws a small page
+  from the block roles; no picture of a real page is kept, as that would be a packet's text for ever.
 - Files are `<id>.v<N>.json` and are never edited. Promotion writes a sidecar `<id>.v<N>.status.json`
   whose status overrides the one inside the file.
 - The newest approved version is used. An admin can go back to an earlier one on the Manage page: `<id>.use` then holds
@@ -278,14 +310,15 @@ See [RULEBOOK_SPEC.md](RULEBOOK_SPEC.md).
 
 | Method and path | Purpose |
 |---|---|
-| `POST /api/jobs` | Multipart: file, level, subject, week, and optionally watermark (`default`, `custom` or `none`) with watermark_image (PNG/JPEG, for `custom`). Runs validation and fingerprint. Returns `job_id`, state, and either `rulebook_id` (hit) or a drafted rulebook (miss) |
+| `POST /api/jobs` | Multipart: file, and optionally level, subject, week (else see `header.py`) and watermark (`default`, `custom` or `none`) with watermark_image (PNG/JPEG, for `custom`). Runs validation and fingerprint. Returns `job_id`, state, and either `rulebook_id` (hit) or a drafted rulebook (miss) |
 | `GET /api/jobs/{id}` | State, validation messages, warnings |
-| `POST /api/jobs/{id}/retry` | Try the AI draft again after it failed (the upload is kept) |
-| `GET /api/jobs/{id}/preview` | Placeholder preview HTML for a drafted rulebook |
-| `POST /api/jobs/{id}/preview/approve` | Approve the preview; run the transform |
-| `POST /api/jobs/{id}/chat` | Body `{message}`. Revises the rulebook; returns a new preview |
-| `POST /api/jobs/{id}/output/approve` | Promote DRAFT to APPROVED |
-| `POST /api/jobs/{id}/reject` | No to a new layout, at the preview or at the result. The result is deleted, the upload stays; `retry` plans it again |
+| `POST /api/jobs/{id}/retry` | Plan the layout again, or convert again, after it stopped (the upload is kept) |
+| `DELETE /api/jobs/{id}` | The owner deletes the files and the line in the list; 409 while the document is being worked on |
+| `GET /api/jobs/{id}/pages/{before or after}/{n}.jpg` | A picture of a page. `?size=small` is for lists, and does not count as using the packet |
+| `POST /api/jobs/{id}/chat` | Body `{message}`. Revises the draft of a layout that is being reviewed, and converts again |
+| `POST /api/jobs/{id}/output/approve` | Save the layout as APPROVED |
+| `POST /api/jobs/{id}/details` | Multipart, all optional: level, subject, week, watermark, watermark_image. Converts a finished packet again; if that fails, the earlier result stays |
+| `POST /api/jobs/{id}/reject` | No to a new layout. The result is deleted, the upload stays; `retry` plans it again |
 | `GET /api/jobs/{id}/output.docx` | Download |
 | `GET /api/jobs/{id}/output.pdf` | LibreOffice render for viewing |
 | `GET /api/jobs/{id}/report.html` | The validation report to download, also for a packet that failed |
@@ -294,12 +327,13 @@ See [RULEBOOK_SPEC.md](RULEBOOK_SPEC.md).
 | `GET /api/batches/{batch}` | The packets the person uploaded together, with status. The page makes up the random id and sends it as `batch` with each `POST /api/jobs` |
 | `GET /api/batches/{batch}/packets.zip` | The Word files of that batch that are ready |
 | `GET`, `POST /api/admin/people`; `POST /api/admin/people/{id}` and `/{id}/reset` | Admin: list, add, disable or enable, new temporary password |
-| `GET /api/admin/layouts`; `POST /api/admin/layouts/{id}` | Admin: list saved layouts with who approved them, switch one on or off |
+| `GET /api/admin/layouts`; `POST /api/admin/layouts/{id}` | Admin: list saved layouts with who approved them, switch one on or off, or name it |
 | `GET /api/admin/layouts/{id}/versions`; `POST /api/admin/layouts/{id}/versions/{version}` | Admin: the approved versions of a layout with what each does; use this version from the next packet on |
 | `GET /api/admin/layouts/history` | Admin: the latest decisions about layouts: who, when, what, which version |
+| `GET /brand/logo`, `GET /brand/watermark` | The client's pictures from the skin |
 | `GET /healthz` | Health check, open to everyone |
 
-Everything except signing in, the health check and the static files needs a signed-in person (401). Someone
+Everything except signing in, the logo, the health check and the static files needs a signed-in person (401). Someone
 else's job answers 404, also to an admin.
 
 ## 11. Failure modes
@@ -312,7 +346,7 @@ else's job answers 404, also to an admin.
 | A crash inside the conversion | The job becomes `FAILED` with a message; the output file is deleted |
 | Concurrent uploads | One directory per job; not load-tested |
 | Zip bomb, XXE, oversize upload | **Not handled in the POC** |
-| Rulebook asks for a font below floor | Validation rejects it before the preview (AI) or in chat (refused with the reason) |
+| Rulebook asks for a font below floor | Refused in chat with the reason |
 | Word splits "Level D" across runs | Replacement at paragraph level; tested with split runs |
 | Job and draft rulebook directories grow | **Not handled in the POC** (no cleanup) |
 
@@ -330,11 +364,12 @@ Framework: `pytest` (about 200 tests). Plain `pytest` skips two optional groups:
 | `test_transform_header_footer.py`, `test_transform_body.py` | values replaced across split runs; restyle, strip, spacers, tables, the three edits; **every Old text survives** |
 | `test_validate_out.py` | package, header/footer/watermark, tables, content rule incl. deleted line, LibreOffice pages |
 | `test_privacy.py`, `test_ai_client.py` | **metadata whitelist; captured request has no document words**; mock, real calls (HTTP mocked), errors |
-| `test_preview.py`, `test_flow.py` | placeholder preview; the draft, chat, approve, promote lifecycle and its guarantees |
+| `test_flow.py` | a new layout: converted at once, changed, approved, remembered, and never stored before that |
+| `test_finish.py` | page pictures, changes on the finished document, what the upload fills in, the client's logo |
 | `test_jobs.py`, `test_api.py` | job state; API status codes; a failing output is never offered |
 | `test_second_example.py` | the synthetic Example 2 is an unknown layout and converts with a real page saving |
 | `test_e2e.py` | both examples end to end; Example 2's real requests carry structure only (with a leak canary); Example 1 uses no AI |
-| `test_ui.py` | the page in a real browser: known layout, preview, chat, approvals, errors, progress |
+| `test_ui.py` | the page in a real browser: known layout, before and after, changes, approval, watermark, errors, progress |
 
 Not tested: the real OpenRouter model (needs `OPENROUTER_API_KEY`), Word itself, browsers other than
 Chromium. Avoid snapshot tests of full `document.xml`; they break on harmless changes.
@@ -367,7 +402,7 @@ Still open: the client's allowed-edit list, a real-model run (needs the key), mo
 ## 15. Configuration
 
 See `env.example`. Key values: `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `OPENROUTER_BASE_URL`,
-`AI_MOCK` (1 = no network, deterministic rules), `AI_TIMEOUT_S`, `CHECK_PAGES` (1 = run LibreOffice),
+`AI_MOCK` (1 = never ask the AI, even with a key), `AI_TIMEOUT_S`, `CHECK_PAGES` (1 = make PDFs), `PAGE_MAKER`,
 `LO_TIMEOUT_S`, `PAGE_REDUCTION_TARGET`, `FONT_MIN_PT`, `MARGIN_MIN_IN`, `WEEK_MIN`, `WEEK_MAX`,
 `JOBS_DIR`, `RULEBOOKS_DIR`, `SKIN_PATH`. The `MAX_*` size limits in `env.example` are placeholders:
 nothing enforces them in the POC.

@@ -10,7 +10,7 @@ columns to fill in after looking at each result in Word.
   converted; its page count is shown beside ours.
 - "Level D" and "Week 3" are read from the file or folder name. Without them it is Level D, Week 1, which only
   changes the header and footer.
-- A new layout is planned by the AI set in .env (the built-in demo AI unless AI_MOCK=0) and used without a
+- A new layout is planned by the app, as always without an AI, and used without a
   review. The next packet with that layout reuses it, as it would after someone saved it.
 
 It works on a temporary copy of the saved layouts: rulebooks/ and var/ are not changed. The report and the
@@ -22,7 +22,6 @@ from __future__ import annotations
 import argparse
 import csv
 import os
-import re
 import shutil
 import sys
 import tempfile
@@ -33,10 +32,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app import pipeline, weeks  # noqa: E402
+from app import header, page_maker, pipeline, weeks  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.jobs import State, create_job  # noqa: E402
-from app.validate_out import OutputError, convert_to_pdf, count_pdf_pages  # noqa: E402
 
 COLUMNS = ["Packet", "Result", "Layout", "Level", "Week", "Pages before", "Pages after", "Fewer pages",
            "Finished version pages", "Notes", "Missing text", "Good in Word? (yes/no)", "What needs fixing"]
@@ -70,9 +68,8 @@ def find_packets(folder: Path) -> tuple[list[Path], dict[str, Path]]:
 
 def form_for(name: str) -> dict:
     """Level and week as written in a file or folder name such as "Level B/Week_12 prefixes.docx"."""
-    level = re.search(r"level[\s_-]*([KABCD])(?![a-z])", name, re.I)
     return {
-        "level": level.group(1).upper() if level else "D",
+        "level": header.level_in_name(name) or "D",
         "subject": "ELA",
         "week": weeks.in_name(name) or settings.week_min,
         "watermark": "default",
@@ -90,8 +87,7 @@ def convert(packet: Path, name: str, out: Path, first_use: dict[str, str]) -> di
     shutil.copyfile(packet, source)
     try:
         pipeline.run(job, source)
-        if job.state is State.PREVIEW_PENDING:
-            pipeline.approve_preview(job)
+        if job.rulebook_status == "draft":
             row["Layout"] = "New"
         elif job.rulebook_id in first_use:
             row["Layout"] = f"Same as {first_use[job.rulebook_id]}"
@@ -118,15 +114,18 @@ def convert(packet: Path, name: str, out: Path, first_use: dict[str, str]) -> di
     for kind in ("docx", "pdf"):
         if job.result_file(kind).exists():
             shutil.copyfile(job.result_file(kind), f"{target} - converted.{kind}")
-    return {**row, "Result": "Passed", "Notes": " ".join(report["warnings"])}
+    notes = [*report["warnings"], *report["adjusted"]]
+    if report.get("old_pages") and report["page_reduction"] < settings.page_reduction_target:
+        notes.insert(0, f"Below the target of {settings.page_reduction_target:.0%} fewer pages.")
+    return {**row, "Result": "Passed", "Notes": " ".join(notes)}
 
 
 def _finished_pages(path: Path | None, work: Path) -> int | str:
     if path is None or not settings.check_pages:
         return ""
     try:
-        return count_pdf_pages(convert_to_pdf(path, work / "finished", settings.lo_timeout_s))
-    except OutputError as e:
+        return page_maker.count(page_maker.to_pdf(path, work / "finished", settings.lo_timeout_s))
+    except page_maker.PageError as e:
         return str(e)
 
 
@@ -179,10 +178,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("choose an output folder outside the packets folder, or the next run would convert the results too")
     if not find_packets(folder)[0]:
         parser.error(f"there are no .docx packets in {folder}")
-    if settings.check_pages and shutil.which("soffice") is None:
-        parser.error("LibreOffice (soffice) is not installed; set CHECK_PAGES=0 to run without page counts and PDFs")
+    if settings.check_pages and page_maker.program() is None:
+        parser.error("LibreOffice is not installed; set CHECK_PAGES=0 to run without page counts and PDFs")
 
-    print("New layouts are planned by " + ("the built-in demo AI." if settings.ai_mock else f"{settings.openrouter_model}."))
     rows = check(folder, out)
     passed = sum(r["Result"] == "Passed" for r in rows)
     new = sum(r.get("Layout") == "New" for r in rows)

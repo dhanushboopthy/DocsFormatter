@@ -19,7 +19,8 @@ spec.loader.exec_module(script)
 
 
 @pytest.fixture(autouse=True)
-def one_saved_layout(tmp_path, monkeypatch):
+def one_saved_layout(tmp_path, skin_path, monkeypatch):
+    monkeypatch.setattr(settings, "skin_path", skin_path)
     saved = tmp_path / "saved"
     saved.mkdir()
     shutil.copy(ROOT / "rulebooks" / "ela_prefix_spelling.v1.json", saved)
@@ -41,8 +42,7 @@ def report(out: Path) -> list[dict]:
         return list(csv.DictReader(f))
 
 
-def test_each_packet_is_converted_and_reported(folder, tmp_path, old_sample, skin_path, monkeypatch, one_saved_layout, capsys):
-    monkeypatch.setattr(settings, "skin_path", skin_path)
+def test_each_packet_is_converted_and_reported(folder, tmp_path, old_sample, one_saved_layout, capsys):
     before = settings.jobs_dir
     (folder / "Level B").mkdir()
     shutil.copy(old_sample, folder / "Level B" / "Week 7 prefixes.docx")
@@ -73,12 +73,30 @@ def test_missing_text_is_listed_and_the_file_is_not_handed_out(folder, tmp_path,
     shutil.copy(SECOND, folder / "a.docx")
     lost = OutputReport(ok=False, errors=["2 piece(s) of the original text are missing"], missing_text=["=1+1", "Two"])
     monkeypatch.setattr("app.pipeline.validate_output", lambda *a, **k: lost)
-    monkeypatch.setattr("app.pipeline.transform", lambda *a: type("R", (), {"applied_edits": [], "skipped_ops": [], "notes": []}))
+    monkeypatch.setattr("app.pipeline.transform", lambda *a: type("R", (), {"applied_edits": [], "skipped_ops": [], "notes": [], "to_check": []}))
     assert script.main([str(folder)]) == 1
     row = report(tmp_path / "packets-checked")[0]
     assert row["Result"] == "Failed" and "missing" in row["Notes"]
     assert row["Missing text"] == "'=1+1\nTwo"  # never a formula
     assert [p.name for p in (tmp_path / "packets-checked").iterdir()] == ["report.csv"]
+
+
+def test_our_page_target_is_mentioned_here(folder, tmp_path, monkeypatch):
+    from app import pipeline
+
+    real = pipeline.validate_output
+
+    def longer(*args, **kwargs):
+        made = real(*args, **kwargs)
+        made.old_pages, made.new_pages, made.page_reduction = 41, 48, 1 - 48 / 41
+        made.adjusted.append("1 picture was made smaller.")
+        return made
+
+    monkeypatch.setattr(pipeline, "validate_output", longer)
+    shutil.copy(SECOND, folder / "a.docx")
+    script.main([str(folder)])
+    notes = report(tmp_path / "packets-checked")[0]["Notes"]
+    assert notes.startswith("Below the target of 30% fewer pages.") and "made smaller" in notes
 
 
 def test_a_crash_does_not_end_the_run(folder, tmp_path, monkeypatch):
@@ -106,8 +124,8 @@ def test_finished_versions_are_compared_not_converted(folder, tmp_path, monkeypa
     assert packets == [folder / "a.docx"] and finished == {"a.docx": folder / "Finished" / "A.docx"}
 
     monkeypatch.setattr(settings, "check_pages", True)
-    monkeypatch.setattr(script, "convert_to_pdf", lambda path, *_: path)
-    monkeypatch.setattr(script, "count_pdf_pages", lambda path: 10)
+    monkeypatch.setattr(script.page_maker, "to_pdf", lambda path, *_: path)
+    monkeypatch.setattr(script.page_maker, "count", lambda path: 10)
     assert script._finished_pages(finished["a.docx"], tmp_path) == 10
     assert script._finished_pages(None, tmp_path) == ""
 

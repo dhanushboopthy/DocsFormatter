@@ -10,7 +10,7 @@ import shutil
 import time
 from pathlib import Path
 
-from app import backup
+from app import backup, page_maker
 from app.config import settings
 
 STARTED = time.time()
@@ -21,7 +21,7 @@ OVERDUE_S = 48 * 3600  # one missed day is not yet a reason to wake someone
 def checks() -> dict[str, bool]:
     found = {
         "skin": settings.skin_path.exists(),
-        "libreoffice": not settings.check_pages or shutil.which("soffice") is not None,
+        "page_maker": not settings.check_pages or page_maker.program() is not None,
         "disk": _free() >= MIN_FREE,
     }
     if settings.backup_days:

@@ -26,11 +26,11 @@ or the packet is refused with a message that names it. Tests: `tests/test_conten
 |---|---|
 | `Directions:` and `Instructions:` labels, `1.`, three blanks with only spaces between them | Removed, changed to `1)`, cut to one. Other labels, and the blanks of a sentence to fill in, stay. The client has not confirmed these |
 | Fonts, colours, highlighting, alignment, page borders | Replaced by the template's. Letters to trace in a dotted font become ordinary letters |
-| Tables wider than the page | Made narrower, in proportion. The result says how many |
+| Tables wider than the page | Made narrower, in proportion. The validation report says how many |
 | Table rows of a fixed height | May grow, so that no text is cut off |
 | Text size, margins, spacing | As the layout says. Headings keep the size of their style. Smallest: 11 pt and 0.5 inch |
-| Pictures larger than the page or their column | Made smaller, in proportion. The result says how many |
-| Floating pictures | Text goes around them, never under or over them, and they stay between the margins. One that was fixed to a place on its page moves to its paragraph, and the result says so |
+| Pictures larger than the page or their column | Made smaller, in proportion. The validation report says how many |
+| Floating pictures | Text goes around them, never under or over them, and they stay between the margins. One that was fixed to a place on its page moves to its paragraph, and the validation report says so |
 | The sharper SVG copy of a picture, and the original kept behind an effect | Left out. Word shows the ordinary picture that is stored beside it |
 | Page size | US Letter |
 | Empty lines, and section breaks between ordinary pages | Removed |

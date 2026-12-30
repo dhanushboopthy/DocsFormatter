@@ -73,8 +73,8 @@ def cannot_keep(docx: Path) -> list[str]:
 
 def refusal(found: list[str]) -> str:
     listed = found[0] if len(found) == 1 else ", ".join(found[:-1]) + " and " + found[-1]
-    return (f"This packet has {listed}, which the app cannot keep yet. It was not converted, so that nothing goes "
-            "missing. Remove or replace this in Word, or convert the packet by hand.")
+    return (f"This document has {listed}, which the app cannot keep yet. It was not converted, so that nothing goes "
+            "missing. Remove or replace this in Word, or format the document by hand.")
 
 
 def _count(n: int, one: str, many: str | None = None) -> str | None:

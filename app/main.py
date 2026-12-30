@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import mimetypes
 import os
 import shutil
 import sqlite3
@@ -20,11 +21,14 @@ from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import account_routes, accounts, backup, batches, health, logs, packets, pipeline, report_page, subjects, weeks, worker
+from app import (
+    account_routes, accounts, backup, batches, brand, header, health, history, logs, packets, pages, pipeline,
+    report_page, subjects, worker,
+)
 from app.config import settings
 from app.jobs import Job, State, create_job, delete_job, purge_old, save_job
 from app.security import guard
@@ -32,6 +36,8 @@ from app.watermark import MODES as WATERMARK_MODES
 from app.watermark import ImageInfo, check_complete, image_info
 
 logs.install()
+for _type, _ending in (("text/javascript", ".js"), ("text/css", ".css"), ("image/svg+xml", ".svg"), ("font/woff2", ".woff2")):
+    mimetypes.add_type(_type, _ending)  # Windows takes them from its registry, where any program can change them
 log = logging.getLogger(__name__)
 PURGE_EVERY_S = 3600
 
@@ -43,7 +49,7 @@ async def _purge_forever() -> None:
             if deleted:
                 log.warning("deleted %d job(s) older than %g hours", deleted, settings.job_ttl_hours)
             await asyncio.to_thread(accounts.purge)
-            await asyncio.to_thread(packets.purge, settings.history_days)
+            await asyncio.to_thread(history.purge, settings.history_days)
         except (OSError, sqlite3.Error):
             log.exception("clean-up failed")  # try again next hour
         try:  # on its own, so that a failed clean-up does not cost a backup
@@ -62,7 +68,7 @@ async def _lifespan(_: FastAPI):
     worker.stop()
 
 
-app = FastAPI(title="ELA Packet Formatter", version="0.1.0", lifespan=_lifespan)
+app = FastAPI(title="Document Formatter", version="0.1.0", lifespan=_lifespan)
 app.middleware("http")(guard)
 app.include_router(account_routes.router)
 
@@ -73,10 +79,6 @@ SERVABLE = pipeline.SERVABLE
 
 class ChatBody(BaseModel):
     message: str = Field(max_length=1000)
-
-
-class FileName(BaseModel):
-    name: str = Field(max_length=1000)
 
 
 @app.exception_handler(Exception)
@@ -91,15 +93,24 @@ async def _busy(_: Request, exc: accounts.Busy) -> JSONResponse:
                         status_code=503, headers={"Retry-After": "2"})
 
 
-def own_job(job_id: str, request: Request) -> Job:
-    """The job in the path. Every route with a job id must get it from here: someone else's job answers
-    like one that does not exist."""
+def seen_job(job_id: str, request: Request) -> Job:
+    """The job in the path. Every route with a job id must get it from here or from own_job: someone else's job
+    answers like one that does not exist."""
     try:
         job = worker.load(job_id)
         if settings.sign_in and job.owner != request.state.user.id:
             raise FileNotFoundError(job_id)
-        os.utime(job.dir / "job.json")  # retention counts from the last use, and this is one
     except (ValueError, FileNotFoundError):
+        raise HTTPException(status_code=404, detail="job not found")
+    return job
+
+
+def own_job(job_id: str, request: Request) -> Job:
+    """The same for anything that counts as using the document: it is kept for a time after its last use."""
+    job = seen_job(job_id, request)
+    try:
+        os.utime(job.dir / "job.json")
+    except FileNotFoundError:  # deleted just now
         raise HTTPException(status_code=404, detail="job not found")
     return job
 
@@ -116,13 +127,16 @@ def _job_response(job: Job) -> dict:
         "working": job.working,  # "waiting", "working" or null
         "notice": job.notice,
         "messages": job.messages,
-        # Every check and changed line is in the report to download, not in each answer.
-        "report": {k: v for k, v in job.report.items() if k not in ("checks", "changes", "made_at")} or None,
+        # Every check, adjustment and changed line is in the report to download, not in each answer.
+        "report": {k: v for k, v in job.report.items() if k not in ("checks", "changes", "adjusted", "made_at")} or None,
         "rulebook": (
             {"id": job.rulebook_id, "version": job.rulebook_version, "status": job.rulebook_status}
             if job.rulebook_id else None
         ),
-        "preview": f"{base}/preview" if job.state is State.PREVIEW_PENDING else None,
+        "to_review": batches.has_layout_to_save(job),
+        # Page pictures: {base}/pages/{before or after}/{number}.jpg. `result` changes with every conversion.
+        "pages": pages.counts(job) if servable else {side: 0 for side in pages.SIDES},
+        "result": job.result,
         "chat": job.chat,
         "watermark": job.form.get("watermark", "default"),
         "file_name": job.file_name,
@@ -173,7 +187,7 @@ def healthz() -> JSONResponse:
     """503 when something needs a person: see app/health.py."""
     checks = health.checks()
     ok = all(checks.values())
-    return JSONResponse({"ok": ok, "ai_mock": settings.ai_mock, "checks": checks}, status_code=200 if ok else 503)
+    return JSONResponse({"ok": ok, "uses_ai": settings.uses_ai, "checks": checks}, status_code=200 if ok else 503)
 
 
 @app.get("/api/options")
@@ -182,34 +196,45 @@ def options(request: Request) -> dict:
             "max_batch": settings.max_batch}
 
 
-@app.post("/api/weeks/next")
-def suggested_week(body: FileName, request: Request) -> dict:
-    """The week to suggest for a file with this name: one after the person's last converted week, else 1.
-    It changes nothing. The name is not in the address, as every address is logged."""
-    return {"week": weeks.next_week(body.name, request.state.user.id)}
+@app.get("/brand/{kind}")
+def brand_picture(kind: str) -> Response:
+    """The client's logo (also on the sign-in page) or watermark, from the template. Our own icon if it has none."""
+    found = brand.picture(kind) if kind in brand.KINDS else None
+    headers = {"Cache-Control": "public, max-age=3600"}
+    if found:
+        return Response(found[0], media_type=found[1], headers=headers)
+    if kind != "logo":
+        raise HTTPException(status_code=404, detail="The template has no such picture.")
+    return FileResponse(STATIC_DIR / "icon.svg", headers=headers)
 
 
 @app.post("/api/jobs")
 def create_job_route(
     request: Request,
     file: UploadFile = File(...),
-    level: str = Form(...),
-    subject: str = Form(...),
-    week: str = Form(...),
+    level: str | None = Form(None),
+    subject: str | None = Form(None),
+    week: str | None = Form(None),
     watermark: str = Form("default"),
     watermark_image: UploadFile | None = File(None),
     batch: str | None = Form(None),
 ) -> dict:
+    if None in (level, subject, week):  # the page does not ask for them
+        given = {"level": level, "subject": subject, "week": week}
+        level, subject, week = {
+            **header.suggest(Path(file.filename or "").name, request.state.user.id),
+            **{k: v for k, v in given.items() if v is not None},
+        }.values()
     subject, subject_error = subjects.clean(subject)
     errors = _form_errors(level, subject_error, week)
     if batch is not None:
         if not batches.ID.fullmatch(batch):
             errors.append("The batch id is not valid.")
         elif batches.size(batch, request.state.user.id) >= settings.max_batch:
-            errors.append(f"At most {settings.max_batch} packets can be uploaded together.")
+            errors.append(f"At most {settings.max_batch} documents can be uploaded together.")
     if (file.size or 0) > settings.max_upload_mb * 1024 * 1024:
         raise HTTPException(
-            status_code=413, detail=f"The file is too large. Packets can be up to {settings.max_upload_mb} MB.")
+            status_code=413, detail=f"The file is too large. Documents can be up to {settings.max_upload_mb} MB.")
     picture, picture_info = None, None
     if watermark not in WATERMARK_MODES:
         errors.append("Watermark must be the default, your own image, or none.")
@@ -233,14 +258,14 @@ def create_job_route(
         with open(input_path, "wb") as out:
             shutil.copyfileobj(file.file, out)
         pipeline.accept(job, input_path)
-        packets.record(job)
+        history.record(job)
         job = worker.submit(job.id, pipeline.check_process, pipeline.process, later=batch is not None)
     except pipeline.InvalidUpload as e:
         delete_job(job)  # a rejected upload is not kept
         raise HTTPException(status_code=400, detail=e.errors)
     except Exception:
         delete_job(job)  # nor is one that could not be saved or checked: the user never learns its id
-        packets.forget(job.id)
+        history.forget(job.id)
         raise
     return _job_response(job)
 
@@ -248,6 +273,16 @@ def create_job_route(
 @app.get("/api/jobs/{job_id}")
 def get_job(job: OwnJob) -> dict:
     return _job_response(job)
+
+
+@app.delete("/api/jobs/{job_id}")
+def delete(job_id: str, request: Request) -> dict:
+    """The person's own document: its files, and its line in the list, which can be there without the files."""
+    if not history.is_listed(job_id, request.state.user.id):
+        own_job(job_id, request)
+    _state_guard(worker.remove, job_id)
+    history.forget(job_id)
+    return {}
 
 
 def _state_guard(action, *args):
@@ -267,14 +302,45 @@ def retry(job: OwnJob) -> dict:
     return _job_response(_state_guard(worker.submit, job.id, pipeline.check_process, pipeline.process))
 
 
-@app.get("/api/jobs/{job_id}/preview")
-def get_preview(job: OwnJob) -> HTMLResponse:
-    return HTMLResponse(_state_guard(pipeline.preview_html, job))
+@app.post("/api/jobs/{job_id}/details")
+def change_details(
+    job: OwnJob,
+    level: str | None = Form(None),
+    subject: str | None = Form(None),
+    week: str | None = Form(None),
+    watermark: str | None = Form(None),
+    watermark_image: UploadFile | None = File(None),
+) -> dict:
+    """Convert again with another watermark or other header values. What is left out stays as it is."""
+    form, picture, info = {}, None, None
+    new_subject, subject_error = subjects.clean(job.form["subject"] if subject is None else subject)
+    errors = _form_errors(job.form["level"] if level is None else level, subject_error, str(job.form["week"]) if week is None else week)
+    if watermark is not None and watermark not in WATERMARK_MODES:
+        errors.append("Watermark must be the default, your own image, or none.")
+    elif watermark == "custom":
+        picture, info, error = _read_watermark(watermark_image)
+        if error:
+            errors.append(error)
+    if errors:
+        raise HTTPException(status_code=422, detail=errors)
+    for key, value in (("level", level), ("subject", subject and new_subject), ("week", week and int(week)), ("watermark", watermark)):
+        if value is not None:
+            form[key] = value
+    return _job_response(_state_guard(
+        worker.submit, job.id, pipeline.check_details,
+        lambda j: pipeline.change_details(j, form, picture, info.ext if info else "")))
 
 
-@app.post("/api/jobs/{job_id}/preview/approve")
-def approve_preview(job: OwnJob) -> dict:
-    return _job_response(_state_guard(worker.submit, job.id, pipeline.check_approve_preview, pipeline.approve_preview))
+@app.get("/api/jobs/{job_id}/pages/{side}/{page}.jpg")
+def page_picture(job_id: str, side: str, page: int, request: Request, size: str = "large") -> FileResponse:
+    """One page, before or after. The small ones are for lists: looking at a list is no use of a document."""
+    if side not in pages.SIDES or size not in pages.WIDTHS:
+        raise HTTPException(status_code=404, detail="There is no such page.")
+    job = (seen_job if size == "small" else own_job)(job_id, request)
+    try:
+        return FileResponse(pages.picture(job, side, page, size), media_type="image/jpeg")
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="There is no such page.")
 
 
 @app.post("/api/jobs/{job_id}/chat")
@@ -295,7 +361,7 @@ def approve_output(job: OwnJob) -> dict:
 
 @app.post("/api/jobs/{job_id}/reject")
 def reject(job: OwnJob) -> dict:
-    """No to a new layout, as a plan or as a result. Packets that waited for it offer "Try again"."""
+    """No to a new layout. Packets that waited for it offer "Try again"."""
     return _job_response(_state_guard(worker.at_once, job.id, pipeline.reject))
 
 
@@ -331,7 +397,7 @@ def download_batch(batch: str, request: Request) -> StreamingResponse:
     """The Word files of every packet that is ready."""
     ready = [e for e in _own_batch(batch, request) if e["status"] == "Ready"]
     if not ready:
-        raise HTTPException(status_code=409, detail="None of these packets is ready yet.")
+        raise HTTPException(status_code=409, detail="None of these documents is ready yet.")
     names: set[str] = set()
     f = tempfile.TemporaryFile()  # it has no name on disk, so it is gone however the download ends
     with zipfile.ZipFile(f, "w", zipfile.ZIP_STORED) as z:  # a .docx is compressed already
@@ -345,7 +411,7 @@ def download_batch(batch: str, request: Request) -> StreamingResponse:
     size = f.tell()
     f.seek(0)
     return StreamingResponse(iter(lambda: f.read(64 * 1024), b""), media_type="application/zip", headers={
-        "Content-Disposition": 'attachment; filename="Packets.zip"', "Content-Length": str(size)})
+        "Content-Disposition": 'attachment; filename="Documents.zip"', "Content-Length": str(size)})
 
 
 def _download(job: Job, kind: str, media_type: str) -> FileResponse:
@@ -367,7 +433,7 @@ def _download(job: Job, kind: str, media_type: str) -> FileResponse:
 
 def _result_name(job: Job, suffix: str) -> str:
     """For example "Prefixes - Level D - Week 1.docx", so results are easy to tell apart in Downloads."""
-    stem = Path(job.file_name or "").stem or "Packet"
+    stem = Path(job.file_name or "").stem or "Document"
     return f"{stem} - Level {job.form['level']} - Week {job.form['week']}{suffix}"
 
 
@@ -385,7 +451,7 @@ def download_pdf(job: OwnJob) -> FileResponse:
 def download_report(job: OwnJob) -> HTMLResponse:
     """What was checked, and which lines of text were changed. It has text of the packet in it."""
     if not _has_report(job):
-        raise HTTPException(status_code=409, detail="There is no report for this packet yet.")
+        raise HTTPException(status_code=409, detail="There is no report for this document yet.")
     name = quote(_result_name(job, " - Validation report.html"))
     return HTMLResponse(report_page.render(job), headers={
         "Content-Disposition": f"attachment; filename*=UTF-8''{name}", "Cache-Control": "no-store"})

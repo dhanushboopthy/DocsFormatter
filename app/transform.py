@@ -43,6 +43,7 @@ from app.watermark import apply_watermark
 W = "{%s}" % W_NS
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 CELL_PADDING = 216  # Word's own, left and right together, in twentieths of a point
+LONG_LINE, SHORT_LINE = 90, 20  # characters: about two lines, and half a line, of a column that is half a page wide
 MIN_MARGIN = 720  # half an inch: a table may stick out this far to the left without leaving the paper
 
 # Run formatting that fights the skin's styles; bold / italic / underline are kept.
@@ -70,7 +71,8 @@ class BodyResult:
     applied_edits: list[str]  # allowed-edit ops that really changed content (used by validate_out)
     skipped_ops: list[str]    # ids of rules whose op is not supported yet
     other_parts: dict[str, bytes]  # the packet's pictures and notes, and the skin's parts that list them
-    notes: list[str]          # what a person should look at in the result
+    notes: list[str]          # what was changed to make it fit
+    to_check: list[str]       # what a person should look at in the result
 
 
 @dataclass
@@ -79,6 +81,7 @@ class TransformResult:
     applied_edits: list[str]
     skipped_ops: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    to_check: list[str] = field(default_factory=list)
 
 
 # ---- text replacement across runs ------------------------------------------------------------
@@ -303,7 +306,7 @@ def _process_paragraph(p: etree._Element, role: str, rules: list[dict], ctx: _Ct
         elif op == "keep_with_next":
             keep_next = True
         elif op == "side_by_side":
-            columns = int(args.get("columns", 2))
+            columns = int(args.get("columns", 2)), args.get("fit", False)
         elif op == "drop_label":
             if _drop_label(p):
                 ctx.applied.add(op)
@@ -341,18 +344,33 @@ def _grid_table(paragraphs: list[etree._Element], columns: int, width: int) -> e
     return tbl
 
 
+def _columns_by_length(paragraphs: list[etree._Element], usual: int) -> int:
+    """Long questions are hard to read in a narrow column, and a list of single words leaves half of a wide one empty."""
+    lengths = [len(_text(p)) for p in paragraphs]
+    if sum(lengths) / len(lengths) > LONG_LINE:
+        return 1
+    # Something besides text, such as a picture or a tab, takes room that is not counted here.
+    only_text = not any(p.find(f".//w:{tag}", NS) is not None for p in paragraphs for tag in ("drawing", "pict", "object", "tab", "br"))
+    return usual + 1 if only_text and max(lengths) <= SHORT_LINE and len(paragraphs) > 3 * usual else usual
+
+
 def _group_side_by_side(items: list[tuple], width: int, fit: Callable[[etree._Element, int], None]) -> list[etree._Element]:
-    """items: ('p', element, columns|None) or ('tbl', element, None). Runs of 2+ paragraphs that
+    """items: ('p', element, (columns, by length) or None) or ('tbl', element, None). Runs of 2+ paragraphs that
     share a column count become one table; everything else is emitted as is. `fit` makes the pictures
     of a paragraph fit its column."""
     out: list[etree._Element] = []
     i = 0
     while i < len(items):
-        kind, el, columns = items[i]
-        if kind == "p" and columns:
+        kind, el, asked = items[i]
+        if kind == "p" and asked:
             j = i
-            while j < len(items) and items[j][0] == "p" and items[j][2] == columns:
+            while j < len(items) and items[j][0] == "p" and items[j][2] == asked:
                 j += 1
+            columns = _columns_by_length([it[1] for it in items[i:j]], asked[0]) if asked[1] else asked[0]
+            if columns == 1:
+                out += [it[1] for it in items[i:j]]
+                i = j
+                continue
             if j - i >= 2:
                 for item in items[i:j]:
                     fit(item[1], width // columns - CELL_PADDING)
@@ -517,7 +535,7 @@ def build_body(input_docx: Path, rulebook: dict, skin_parts: dict[str, bytes]) -
         remarks.append(("1 table was" if narrowed == 1 else f"{narrowed} tables were") + " wider than the page, and made narrower to fit.")
     return BodyResult(document_xml=xml, numbering_xml=ctx.carrier.xml(), applied_edits=applied, skipped_ops=ctx.skipped,
                       other_parts={n: data for n, data in parts.items() if data is not skin_parts.get(n)} | pictures.parts(),
-                      notes=remarks)
+                      notes=remarks, to_check=pictures.to_check())
 
 
 def transform(input_docx: Path, rulebook: dict, form: FormValues, skin: Path, dest: Path) -> TransformResult:
@@ -528,4 +546,5 @@ def transform(input_docx: Path, rulebook: dict, form: FormValues, skin: Path, de
     parts[NUMBERING_PART] = body.numbering_xml
     parts.update(body.other_parts)
     write_package(parts, dest)
-    return TransformResult(output_path=dest, applied_edits=body.applied_edits, skipped_ops=body.skipped_ops, notes=body.notes)
+    return TransformResult(output_path=dest, applied_edits=body.applied_edits, skipped_ops=body.skipped_ops, notes=body.notes,
+                           to_check=body.to_check)

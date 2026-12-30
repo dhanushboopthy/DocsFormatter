@@ -1,53 +1,12 @@
-// Packets uploaded together: the list with a week for each, the uploads, and the progress of every packet.
-// A batch is only an id the packets share. All text goes in via textContent, never innerHTML.
+// Documents uploaded together: the uploads, and the progress of every one. A batch is only an id they share.
 
-import { $, api, postJson, show } from "./api.js";
+import { $, api, plural, postJson, show } from "./api.js";
+import { fill } from "./cards.js";
 
 const AT_ONCE = 2;  // uploads side by side
 const RETRY_WAITS = [1000, 2000, 4000, 8000];  // ms, while the server cannot be reached
-const sent = new Map();  // batch id -> [{ file, week, id, status, problem, done }], for batches sent from this page
+const sent = new Map();  // batch id -> [{ file, id, status, problem, done }], for batches sent from this page
 let viewing = null;  // id of the batch on screen
-
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
-function element(tag, text, className = "") {
-  const el = document.createElement(tag);
-  el.textContent = text;
-  if (className) el.className = className;
-  return el;
-}
-
-// ---- before uploading: which files, and the week of each -------------------------------------------------
-
-let chosen = [];
-
-export const chosenFiles = () => chosen;
-
-export function chooseFiles(files) {
-  chosen = files.map((file) => ({ file, week: "" }));
-  $("file-list").replaceChildren(...chosen.map((row) => {
-    const li = document.createElement("li");
-    const label = element("label", "Week ");
-    const week = Object.assign(document.createElement("input"), { type: "number", min: 1, max: 52 });
-    week.setAttribute("aria-label", `Week of ${row.file.name}`);
-    week.addEventListener("input", () => { row.week = week.value; });
-    label.append(week);
-    li.append(element("span", row.file.name), label);
-    row.input = week;
-    suggestWeek(row);
-    return li;
-  }));
-  show("file-list", chosen.length > 0);
-}
-
-async function suggestWeek(row) {
-  try {
-    const { week } = await postJson("/api/weeks/next", { name: row.file.name });
-    if (!row.week) { row.week = String(week); row.input.value = week; }  // not if typed meanwhile
-  } catch { /* no suggestion: the user fills the week in */ }
-}
-
-export const missingWeek = () => chosen.find(({ week }) => !(Number(week) >= 1 && Number(week) <= 52));
 
 // ---- uploading ---------------------------------------------------------------------------------------
 
@@ -58,14 +17,12 @@ async function findArrived(id, row) {
   const known = new Set(sent.get(id).map((r) => r.id));
   let packets = [];
   try { packets = await api(`/api/batches/${id}`); } catch (err) { if (err.status !== 404) throw err; }
-  return packets.find((p) => p.available && !known.has(p.id) && p.file_name === row.file.name && String(p.week) === String(Number(row.week)));
+  return packets.find((p) => p.available && !known.has(p.id) && p.file_name === row.file.name);
 }
 
-async function sendRow(id, row, fields) {
+async function sendRow(id, row) {
   Object.assign(row, { status: "Uploading", problem: null, canSend: false, done: false });
   const body = new FormData();
-  fields.forEach(([name, value]) => body.append(name, value));
-  body.append("week", row.week);
   body.append("batch", id);
   body.append("file", row.file);
   for (let attempt = 0; !row.done; attempt += 1) {
@@ -81,21 +38,20 @@ async function sendRow(id, row, fields) {
         await pause(RETRY_WAITS[attempt]);
       } else {  // this file only: the others go on
         Object.assign(row, { done: true, status: unreachable ? "Not uploaded" : "Not accepted", problem: err.message });
-        if (unreachable) row.send = () => sendRow(id, row, fields);
+        if (unreachable) row.send = () => sendRow(id, row);
         row.canSend = unreachable;
       }
     }
   }
 }
 
-// `fields` are the values shared by all packets: level, subject, watermark and its picture.
-export async function sendBatch(fields) {
+export async function sendBatch(files) {
   const id = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
-  const rows = chosen.map(({ file, week }) => ({ file, week, status: "Not uploaded yet", problem: null, done: false }));
+  const rows = files.map((file) => ({ file, status: "Not uploaded yet", problem: null, done: false }));
   sent.set(id, rows);
   const left = [...rows];
   const next = async () => {
-    for (let row = left.shift(); row; row = left.shift()) await sendRow(id, row, fields);
+    for (let row = left.shift(); row; row = left.shift()) await sendRow(id, row);
   };
   history.replaceState(null, "", `#batch-${id}`);
   const sending = Promise.all(Array.from({ length: AT_ONCE }, next));
@@ -107,38 +63,23 @@ const stillSending = (id) => (sent.get(id) || []).some((r) => !r.done);
 
 window.addEventListener("beforeunload", (e) => { if ([...sent.keys()].some(stillSending)) e.preventDefault(); });
 
+// A deleted document would show as "Waiting" for ever.
+export function forget(jobId) {
+  [...sent].forEach(([id, rows]) => {
+    const left = rows.filter((r) => r.id !== jobId);
+    if (left.length) sent.set(id, left);
+    else sent.delete(id);
+  });
+}
+
 // ---- progress ------------------------------------------------------------------------------------------
-
-function actionButton(text, name, onClick, primary = false) {
-  const b = element("button", text, primary ? "" : "secondary");
-  b.type = "button";
-  b.setAttribute("aria-label", `${text}: ${name}`);
-  b.addEventListener("click", onClick);
-  return b;
-}
-
-function rowItem(p, actions) {
-  const li = document.createElement("li");
-  const name = p.file_name || "Packet";
-  const opens = p.id && ["Ready", "Needs review", "Failed", "Rejected"].includes(p.status);
-  const title = element(opens ? "a" : "span", name);
-  if (opens) title.href = `#${p.id}`;
-  li.append(title, element("span", [p.level && `Level ${p.level}`, `Week ${p.week}`, p.problem].filter(Boolean).join(". "), "packet-details"));
-  li.append(element("span", p.status, "packet-status"));
-  // A packet that others wait for is opened first; it can be downloaded there too.
-  if (p.status === "Needs review" || p.holds) li.append(actionButton("Review", name, () => { location.hash = p.id; }, true));
-  else if (p.status === "Ready") li.append(actionButton("Download", name, () => actions.download(p.id)));
-  if (p.can_retry) li.append(actionButton("Try again", name, () => actions.retry(p.id)));
-  if (p.send) li.append(actionButton("Try again", name, () => actions.send(p.send)));
-  return li;
-}
 
 function render(packets, actions) {
   const byId = new Map(packets.map((p) => [p.id, p]));
   // Files on their way, or not accepted, are known only here; the rest comes from the server.
   const rows = sent.has(viewing)
     ? sent.get(viewing).map((r) => byId.get(r.id) || {
-      file_name: r.file.name, week: r.week, status: r.id ? "Waiting" : r.status, problem: r.problem, send: r.canSend && r.send,
+      file_name: r.file.name, status: r.id ? "Waiting" : r.status, problem: r.problem, send: r.canSend && r.send,
     })
     : packets;
   const count = (...statuses) => rows.filter((r) => statuses.includes(r.status)).length;
@@ -147,24 +88,22 @@ function render(packets, actions) {
   const stopped = count("Failed", "Rejected", "Not accepted", "Not uploaded", "Not finished", "Files deleted");
   const waiting = count("Waiting for review");
   const going = rows.length - ready - review - stopped - waiting;
-  $("batch-title").textContent = going ? `Converting ${plural(rows.length, "packet")}` : plural(rows.length, "packet");
+  $("batch-title").textContent = going ? `Formatting ${plural(rows.length, "document")}` : plural(rows.length, "document");
   $("batch-summary").textContent = [
     ready && `${ready} ready`, going && `${going} in progress`, review && `${review} to review`,
-    waiting && `${waiting} waiting for a layout to be saved`, stopped && `${stopped} not converted`,
+    waiting && `${waiting} waiting for another one to be approved`, stopped && `${stopped} not formatted`,
   ].filter(Boolean).join(", ") + ".";
-  $("batch-zip").textContent = ready ? `Download ${plural(ready, "Word file")}` : "Download all";
+  $("batch-zip-text").textContent = ready ? `Download ${plural(ready, "Word file")}` : "Download all";
   $("batch-zip").disabled = !ready;
-  $("batch-list").replaceChildren(...rows.map((r) => rowItem(r, actions)));
+  fill($("batch-list"), rows, actions);
 }
 
 let tools = {};
-// From app.js: `download(id)`, `status(text, isError)` and `enter()`, which hides the other steps.
+// From app.js: `open(id)`, `download(id)`, `status(text, isError)`, `enter()`, which shows this list instead of
+// what was on screen, and `leave()`, which goes back to all documents.
 export function setTools(given) { tools = given; }
 
-export function closeBatch() {
-  viewing = null;
-  show("step-batch", false);
-}
+export function closeBatch() { viewing = null; }
 
 const follow = (id) => openBatch(id).catch((err) => { if (viewing === id) tools.status(err.message, true); });
 
@@ -172,13 +111,12 @@ const follow = (id) => openBatch(id).catch((err) => { if (viewing === id) tools.
 // keeps asking. Rejects when the batch is not there, or the person is signed out.
 export async function openBatch(id) {
   if (viewing !== id) {
-    $("batch-title").textContent = "Your packets";
+    $("batch-title").textContent = "Your documents";
     $("batch-summary").textContent = "";
     $("batch-list").replaceChildren();
   }
   viewing = id;
   tools.enter();
-  show("step-batch", true);
   const load = async () => {
     try {
       return await api(`/api/batches/${id}`);
@@ -188,7 +126,9 @@ export async function openBatch(id) {
     }
   };
   const actions = {
+    open: tools.open,
     download: tools.download,
+    failed: (message) => tools.status(message, true),
     retry: async (jobId) => {
       let problem = null;
       try { await postJson(`/api/jobs/${jobId}/retry`); } catch (err) { problem = err.message; }
@@ -197,6 +137,17 @@ export async function openBatch(id) {
       else follow(id);
     },
     send: (again) => { again(); follow(id); },
+    deleted: async (name, jobId) => {
+      forget(jobId);
+      if (viewing !== id) return;
+      try {
+        await openBatch(id);
+      } catch (err) {
+        if (err.status !== 404) { tools.status(err.message, true); return; }
+        tools.leave();  // that was the last one
+      }
+      tools.status(`"${name}" is deleted.`);
+    },
   };
   const turn = {};  // a newer openBatch takes over from this one
   openBatch.turn = turn;
@@ -227,6 +178,6 @@ $("batch-zip").addEventListener("click", async () => {
     await api(`/api/batches/${viewing}`);  // a plain link to a deleted batch would replace this page
     location.assign(`/api/batches/${viewing}/packets.zip`);
   } catch (err) {
-    tools.status(err.status === 404 ? "These packets are no longer on the server." : err.message, true);
+    tools.status(err.status === 404 ? "These documents are no longer on the server." : err.message, true);
   }
 });

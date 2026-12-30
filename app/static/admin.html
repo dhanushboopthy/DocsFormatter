@@ -3,81 +3,72 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Manage - ELA Packet Formatter</title>
+  <title>Manage - Document Formatter</title>
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="preload" href="/static/figtree.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
-  <header class="appbar">
-    <img src="/static/icon.svg" alt="" width="24" height="24">
-    <h1>ELA Packet Formatter</h1>
-    <a class="button appbar-action" href="/">Back to packets</a>
-    <div id="account" class="account" hidden>
-      <span id="person"></span>
-      <button id="sign-out" type="button" class="appbar-action">Sign out</button>
-    </div>
+  <header class="top">
+    <a class="brand" href="/"><img src="/brand/logo" alt=""><span>Document Formatter</span></a>
+    <nav aria-label="Main">
+      <a href="/">Documents</a>
+      <a href="/admin" aria-current="page">Manage</a>
+    </nav>
+    <div id="account" class="me" hidden><span id="person"></span><button id="sign-out" type="button" class="link">Sign out</button></div>
   </header>
+  <p id="status" class="message" role="status"></p>
 
   <main>
-    <p id="status" class="message" role="status"></p>
+    <div class="band"><div class="wrap short"><h1>Manage</h1></div></div>
+    <div class="wrap manage">
+      <div id="panes" class="chips" role="group" aria-label="Manage">
+        <button type="button" aria-pressed="true" data-pick="people">People</button>
+        <button type="button" aria-pressed="false" data-pick="layouts">Saved layouts</button>
+      </div>
 
-    <section class="card">
-      <h2>People</h2>
-      <p class="lead">Each person sees only their own packets. Saved layouts are shared by everyone.</p>
-      <div id="temporary" class="callout" role="status" hidden>
-        <p>Temporary password for <strong id="temporary-for"></strong>: <code id="temporary-password"></code><br>
-          Pass it on now, as it is not shown again. They choose their own when they first sign in.</p>
-        <button id="copy" type="button" class="secondary">Copy</button>
-      </div>
-      <div class="scroll">
-        <table>
-          <thead><tr><th>Name</th><th>Email</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead>
-          <tbody id="people"></tbody>
-        </table>
-      </div>
-      <h3>Add a person</h3>
-      <form id="add-form" class="row">
-        <label>Name <input type="text" name="name" maxlength="80" autocomplete="off" required></label>
-        <label>Email <input type="email" name="email" maxlength="254" autocomplete="off" required></label>
-        <div class="add-end">
-          <label class="check"><input type="checkbox" name="is_admin"> Admin</label>
-          <button type="submit">Add person</button>
+      <section id="pane-people">
+        <div class="panehead">
+          <p>Each person sees only their own documents.</p>
+          <button id="add-open" type="button" class="btn" aria-expanded="false" aria-controls="add-form"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#plus"/></svg>Add a person</button>
         </div>
-      </form>
-    </section>
+        <form id="add-form" class="add" hidden>
+          <label>Name <input type="text" name="name" maxlength="80" autocomplete="off" required></label>
+          <label>Email <input type="email" name="email" maxlength="254" autocomplete="off" required></label>
+          <label class="check"><input type="checkbox" name="is_admin"> Can manage</label>
+          <button type="submit" class="btn">Add</button>
+        </form>
+        <div id="temporary" class="callout" role="status" hidden>
+          <p>Temporary password for <strong id="temporary-for"></strong>: <code id="temporary-password"></code><br>
+            Pass it on now, as it is not shown again. They choose their own when they first sign in.</p>
+          <button id="copy" type="button" class="btn line">Copy</button>
+        </div>
+        <ul id="people" class="people"></ul>
+      </section>
 
-    <section class="card">
-      <h2>Saved layouts</h2>
-      <p class="lead">Packets with a saved layout convert without a review. Switch one off if it gives poor results:
-        the next packet with that layout is reviewed as new.</p>
-      <div class="scroll">
-        <table>
-          <thead><tr><th>Layout</th><th>Contains</th><th>Approved by</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead>
-          <tbody id="layouts"></tbody>
-        </table>
-      </div>
-      <p id="no-layouts" class="hint" hidden>No saved layouts yet. One appears here when someone saves a new layout.</p>
-      <div id="versions-of" hidden>
-        <h3 id="versions-title" tabindex="-1"></h3>
-        <p class="lead">Going back changes how the next packets are converted. Finished packets stay as they are, and no
-          version is deleted.</p>
-        <div class="scroll">
-          <table>
-            <thead><tr><th>Version</th><th>Approved by</th><th>What is different</th><th><span class="sr-only">Actions</span></th></tr></thead>
-            <tbody id="versions"></tbody>
-          </table>
-        </div>
-      </div>
-      <h3>Decisions about layouts</h3>
-      <p id="no-history" class="hint" hidden>Nothing yet. Who approves, rejects or switches a layout, or goes back to an
-        earlier version, is listed here.</p>
-      <div id="history-table" class="scroll" hidden>
-        <table>
-          <thead><tr><th>When</th><th>Who</th><th>Decision</th><th>Layout</th></tr></thead>
-          <tbody id="history"></tbody>
-        </table>
-      </div>
-    </section>
+      <section id="pane-layouts" hidden>
+        <div class="panehead"><p>Documents that look like these are formatted without a review. Switch one off if it gives poor results.</p></div>
+        <ul id="layouts" class="docs layouts"></ul>
+        <p id="no-layouts" class="none" hidden>No saved layouts yet. One appears here when someone approves a new document.</p>
+        <details id="more" class="fold">
+          <summary>History</summary>
+          <div id="versions-of" hidden>
+            <h2 id="versions-title" tabindex="-1"></h2>
+            <p>Going back changes how the next documents are formatted. Finished documents stay as they are.</p>
+            <div class="scroll-x"><table>
+              <thead><tr><th>Version</th><th>Approved by</th><th>What is different</th><th><span class="sr-only">Actions</span></th></tr></thead>
+              <tbody id="versions"></tbody>
+            </table></div>
+          </div>
+          <h2>Who approved or changed a layout</h2>
+          <p id="no-history">Nothing yet.</p>
+          <div id="history-table" class="scroll-x" hidden><table>
+            <thead><tr><th>When</th><th>Who</th><th>What</th><th>Layout</th></tr></thead>
+            <tbody id="history"></tbody>
+          </table></div>
+        </details>
+      </section>
+    </div>
   </main>
   <script src="/static/admin.js" type="module"></script>
 </body>

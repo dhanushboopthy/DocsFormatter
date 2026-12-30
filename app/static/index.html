@@ -3,163 +3,154 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ELA Packet Formatter</title>
+  <title>Document Formatter</title>
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="preload" href="/static/figtree.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
-  <header class="appbar">
-    <img src="/static/icon.svg" alt="" width="24" height="24">
-    <h1>ELA Packet Formatter</h1>
-    <button id="start-over" type="button" class="appbar-action" hidden>New packet</button>
-    <div id="account" class="account" hidden>
-      <a id="manage" class="button appbar-action" href="/admin" hidden>Manage</a>
-      <span id="person"></span>
-      <button id="sign-out" type="button" class="appbar-action">Sign out</button>
+  <header class="top">
+    <a class="brand" href="/"><img src="/brand/logo" alt=""><span>Document Formatter</span></a>
+    <nav id="tabs" aria-label="Main">
+      <a href="/" aria-current="page">Documents</a>
+      <a id="manage" href="/admin" hidden>Manage</a>
+    </nav>
+    <div id="crumb" class="crumb" hidden>
+      <button id="start-over" type="button" class="link"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#left"/></svg>Documents</button>
+      <details id="switch" class="switch">
+        <summary title="Open another document"><span id="doc-name"></span><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#open"/></svg></summary>
+        <ul id="switch-list"></ul>
+      </details>
+      <a id="batch-back" class="link" href="#" hidden>Uploaded together</a>
     </div>
+    <div id="account" class="me" hidden><span id="person"></span><button id="sign-out" type="button" class="link">Sign out</button></div>
   </header>
+  <div id="progress" class="progress" hidden><span></span></div>
+  <p id="upload-status" class="message" role="status"></p>
 
   <main>
-    <ol class="steps" aria-label="Progress">
-      <li id="nav-upload" aria-current="step"><span class="dot" aria-hidden="true"></span>Upload</li>
-      <li id="nav-review"><span class="dot" aria-hidden="true"></span>Review layout</li>
-      <li id="nav-result"><span class="dot" aria-hidden="true"></span>Download</li>
-    </ol>
-
-    <div id="progress" class="progress" hidden><span></span></div>
-    <p id="upload-status" class="message" role="status"></p>
-    <button id="retry" type="button" class="secondary" hidden>Try again</button>
-    <p id="failed-report" hidden><a href="#">Download the report</a> to see what was checked and what went wrong.</p>
-
-    <section id="step-upload" class="card">
-      <h2>Format a homework packet</h2>
-      <p class="lead">Upload the plain Word file and get it back in the house style.</p>
-      <form id="upload-form" novalidate>
-        <label class="drop" id="drop">
-          <input type="file" name="file" accept=".docx" multiple aria-describedby="drop-hint">
-          <svg class="doc" viewBox="0 0 32 32" aria-hidden="true"><path d="M8 3h11l7 7v17a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" fill="#fff" stroke="currentColor" stroke-width="1.5"/><path d="M19 3v5a2 2 0 0 0 2 2h5M11 16h10M11 20h10M11 24h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-          <span class="drop-text">
-            <strong id="file-name">Drop packets here, or <span class="link">browse</span></strong>
-            <span id="drop-hint">One or more Word documents (.docx), up to 25 MB each</span>
-          </span>
-        </label>
-        <ul id="file-list" class="file-list" hidden></ul>
-
-        <div id="upload-actions" class="actions" hidden>
-          <button id="details-toggle" type="button" class="secondary toggle" aria-expanded="false" aria-controls="packet-details">
-            Packet details
-            <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          </button>
-          <span id="details-summary" class="summary"></span>
-          <button id="convert" type="submit">Convert</button>
-        </div>
-
-        <div id="packet-details" hidden>
-          <div class="row">
-            <label>Level
-              <select name="level" id="level"></select>
-            </label>
-            <label>Subject
-              <input type="text" name="subject" id="subject" list="subject-options" maxlength="40"
-                     autocomplete="off" placeholder="e.g. ELA, Math">
-              <datalist id="subject-options"></datalist>
-            </label>
-            <label id="week-field">Week
-              <input type="number" name="week" min="1" max="52" placeholder="1 to 52">
+    <section id="step-upload" hidden>
+      <div class="band">
+        <div class="wrap hero">
+          <div>
+            <h1>Turn Word files into finished pages</h1>
+            <p>Add a document and it comes back in your house style.</p>
+            <label class="drop" id="drop">
+              <input type="file" id="file" accept=".docx" multiple aria-describedby="drop-hint">
+              <svg class="ic" aria-hidden="true"><use href="/static/icons.svg#up"/></svg>
+              <span class="drop-text"><b>Drop Word documents here</b><span id="drop-hint">Your originals are never changed.</span></span>
+              <span class="btn" aria-hidden="true">Choose files</span>
             </label>
           </div>
-          <div class="row">
-            <label>Watermark
-              <select name="watermark" id="watermark">
-                <option value="default">MATRIX SQUARE (default)</option>
-                <option value="custom">My own image</option>
-                <option value="none">No watermark</option>
-              </select>
-            </label>
-            <label id="watermark-image-field" class="span-2" hidden>Watermark image (PNG or JPEG, up to 5 MB)
-              <input type="file" name="watermark_image" id="watermark-image" accept="image/png,image/jpeg">
-            </label>
-          </div>
+          <div class="pair" aria-hidden="true"><img src="/static/before.svg" alt=""><img src="/static/after.svg" alt=""></div>
         </div>
-      </form>
-    </section>
-
-    <section id="my-packets" class="card">
-      <h2>My packets</h2>
-      <p id="no-packets" class="hint">Packets you convert are listed here.</p>
-      <ul id="packet-list" class="packet-list"></ul>
-    </section>
-
-    <section id="step-batch" class="card" hidden>
-      <div class="card-head">
-        <div>
-          <h2 id="batch-title"></h2>
-          <p id="batch-summary" class="lead" role="status"></p>
-        </div>
-        <button id="batch-zip" type="button" disabled>Download all</button>
       </div>
-      <ul id="batch-list" class="packet-list"></ul>
+      <div id="my-packets" class="wrap list">
+        <div class="over">
+          <h2 tabindex="-1">Your documents</h2>
+          <div id="filters" class="chips" role="group" aria-label="Show">
+            <button type="button" aria-pressed="true" data-pick="">All</button>
+            <button type="button" aria-pressed="false" data-pick="wait">Needs review</button>
+            <button type="button" aria-pressed="false" data-pick="ready">Ready</button>
+          </div>
+          <label class="find"><span class="sr-only">Search documents</span><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#search"/></svg><input id="find" type="search" placeholder="Search documents" autocomplete="off"></label>
+        </div>
+        <ul id="packet-list" class="docs"></ul>
+        <p id="no-packets" class="none">Documents you add are listed here.</p>
+        <p id="no-match" class="none" hidden>No documents match.</p>
+      </div>
     </section>
 
-    <p id="batch-back" hidden><a href="#">Back to all packets</a></p>
+    <section id="step-working" class="band" hidden>
+      <div class="busy">
+        <div class="morph" aria-hidden="true"><img src="/static/before.svg" alt=""><img src="/static/after.svg" alt=""></div>
+        <h1 id="working-title">Formatting your document</h1>
+        <p id="working-text" role="status"></p>
+      </div>
+    </section>
 
-    <div class="workspace">
-      <section id="step-preview" class="card" hidden>
-        <div class="card-head">
-          <div>
-            <h2>This layout is new. Does the plan look right?</h2>
-            <p class="lead">Each box is one part of your packet and how it will be formatted. Only this structure
-              was used to plan the layout, never the text.</p>
-          </div>
-          <div class="downloads">
-            <button id="reject-preview" type="button" class="secondary">Reject</button>
-            <button id="approve-preview" type="button">Looks right, convert</button>
-          </div>
-        </div>
-        <div id="preview-frame"></div>
-      </section>
-
-      <section id="step-output" class="card" hidden>
-        <div class="card-head">
-          <div>
-            <h2>Your packet is ready</h2>
-            <p id="result-name" class="lead"></p>
-          </div>
-          <div class="downloads">
-            <a id="download-report" class="button secondary" href="#">Download report</a>
-            <span id="pdf-part"><a id="view-pdf" class="button secondary" href="#" target="_blank" rel="noopener">Open PDF</a></span>
-            <a id="download-docx" class="button" href="#">Download Word file</a>
-          </div>
-        </div>
-        <div id="pages" class="pages" hidden>
-          <div><span>Before</span><span class="bar" aria-hidden="true"><i id="pages-old"></i></span><b id="pages-old-text"></b></div>
-          <div><span>After</span><span class="bar" aria-hidden="true"><i id="pages-new"></i></span><b id="pages-new-text"></b></div>
-          <p id="pages-note"></p>
-        </div>
-        <ul id="validation"></ul>
-        <div id="save-layout" class="callout" hidden>
-          <p><strong>Use this layout again?</strong> <span id="save-layout-why"></span></p>
-          <div class="downloads">
-            <button id="reject-output" type="button" class="secondary">Reject</button>
-            <button id="approve-output" type="button" class="secondary">Save this layout</button>
-          </div>
-        </div>
-        <p id="saved-note" class="message ok" role="status" hidden></p>
-        <div id="pdf-frame" class="pdf" hidden></div>
-      </section>
-
-      <section id="step-chat" class="card" hidden>
-        <h2>Ask for a change</h2>
-        <p class="hint">Describe the layout you want. Do not paste document text.</p>
-        <ol id="chat-log"></ol>
+    <section id="step-review" class="review" hidden>
+      <div class="band ask">
+        <h1>Compare the pages, then approve</h1>
+        <button id="reject-output" type="button" class="btn ghost">Reject</button>
+        <button id="approve-output" type="button" class="btn"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#check"/></svg>Approve</button>
+      </div>
+      <div class="sides">
+        <div class="side"><h2>Before <span id="before-count"></span></h2><div class="scroll" tabindex="0" role="region" aria-label="Pages before"><div id="before-pages"></div></div></div>
+        <div class="side"><h2>After <span id="after-count"></span></h2><div class="scroll" tabindex="0" role="region" aria-label="Pages after"><div id="after-pages"></div></div></div>
+      </div>
+      <div class="dock">
+        <ul id="review-notes" class="notes"></ul>
+        <p id="chat-note" class="note" role="status"></p>
+        <p id="chat-error" class="note bad" role="alert"></p>
         <form id="chat-form">
-          <input type="text" id="chat-input" maxlength="1000" aria-label="What should change"
-                 placeholder="Use 4 columns">
-          <button type="submit" class="secondary">Send</button>
+          <label for="chat-input">Something to change?</label>
+          <input type="text" id="chat-input" maxlength="1000" autocomplete="off" placeholder="For example: use 3 columns, or text 14 pt">
+          <button type="submit" class="btn line">Send</button>
         </form>
-        <p id="chat-error" class="message error" role="alert"></p>
-      </section>
-    </div>
+      </div>
+    </section>
+
+    <section id="step-output" class="finish" hidden>
+      <div class="band"><div class="wrap"><h1 id="ready-title" aria-live="polite">Your document is ready</h1><p id="result-name"></p></div></div>
+      <div class="wrap two">
+        <div><div id="pages" class="big"></div></div>
+        <aside class="panel">
+          <ul id="output-notes" class="notes"></ul>
+          <fieldset id="watermark">
+            <legend>Watermark</legend>
+            <div class="marks">
+              <label><input type="radio" name="watermark" value="default"><span class="sample"><img src="/brand/watermark" alt=""></span>Matrix Square</label>
+              <label><input type="radio" name="watermark" value="none"><span class="sample"></span>None</label>
+              <label><input type="radio" name="watermark" value="custom"><span class="sample"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#image"/></svg></span>Your own image</label>
+            </div>
+            <button id="other-image" type="button" class="link" hidden>Choose another image</button>
+            <input type="file" id="watermark-image" accept="image/png,image/jpeg" hidden aria-label="Watermark image, PNG or JPEG, up to 5 MB">
+          </fieldset>
+          <fieldset id="file-type">
+            <legend>File type</legend>
+            <div class="types">
+              <label><input type="radio" name="kind" value="docx" checked><span>Word</span></label>
+              <label><input type="radio" name="kind" value="pdf"><span>PDF</span></label>
+            </div>
+          </fieldset>
+          <button id="download" type="button" class="btn main"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#down"/></svg><span id="download-text">Download Word</span></button>
+          <button id="all-documents" type="button" class="btn line">Back to documents</button>
+          <details id="header-values" class="fold">
+            <summary>Page header: <span id="header-now"></span></summary>
+            <form id="header-form" novalidate>
+              <label>Level <select name="level" id="level"></select></label>
+              <label>Subject <input type="text" name="subject" id="subject" list="subject-options" maxlength="40" autocomplete="off"></label>
+              <datalist id="subject-options"></datalist>
+              <label>Week <input type="number" name="week" id="week" min="1" max="52"></label>
+              <button type="submit" class="btn line">Update the pages</button>
+            </form>
+          </details>
+        </aside>
+      </div>
+    </section>
+
+    <section id="step-problem" hidden>
+      <div class="band"><div class="wrap short"><h1 id="problem-title"></h1></div></div>
+      <div class="wrap problem">
+        <p id="problem-text"></p>
+        <div class="acts">
+          <button id="retry" type="button" class="btn">Try again</button>
+          <button id="problem-back" type="button" class="btn line">Back to documents</button>
+          <a id="failed-report" class="link" href="#">Download the report</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="step-batch" hidden>
+      <div class="band">
+        <div class="wrap short">
+          <div><h1 id="batch-title"></h1><p id="batch-summary" role="status"></p></div>
+          <button id="batch-zip" type="button" class="btn" disabled><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#down"/></svg><span id="batch-zip-text">Download all</span></button>
+        </div>
+      </div>
+      <div class="wrap list"><ul id="batch-list" class="docs"></ul></div>
+    </section>
   </main>
   <script src="/static/app.js" type="module"></script>
 </body>

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import accounts, packets, rulebook_store
+from app import accounts, history, rulebook_store
 from app.config import settings
 from app.db import connect
 from app.main import app
@@ -82,6 +82,8 @@ def test_nothing_works_signed_out_except_signing_in_and_the_health_check():
             assert status in (200, 503)
         elif path in ("/sign-in", "/api/sign-in"):
             assert status in (200, 422), path
+        elif path == "/brand/{kind}":  # only the logo is public: see test_finish.py
+            assert status == 401
         else:
             assert status == 401, (method, path)
 
@@ -303,9 +305,9 @@ def test_suggestions_do_not_reveal_what_others_convert(old_sample, skin_path, mo
     r = dana.post("/api/jobs", files={"file": ("Secret plan.docx", old_sample.read_bytes())},
                   data={"level": "D", "subject": "Private Topic", "week": "7"})
     assert r.json()["state"] == "OUTPUT_VALIDATED"
-    ask = {"name": "Secret plan.docx"}
-    assert dana.post("/api/weeks/next", json=ask).json() == {"week": 8}
-    assert lee.post("/api/weeks/next", json=ask).json() == {"week": 1}
+    again = {"files": {"file": ("Secret plan.docx", old_sample.read_bytes())}}
+    assert dana.post("/api/jobs", **again).json()["details"] == {"level": "D", "subject": "ELA", "week": 8}
+    assert lee.post("/api/jobs", **again).json()["details"] == {"level": "K", "subject": "ELA", "week": 1}
     assert "Private Topic" in dana.get("/api/options").json()["subjects"]
     assert "Private Topic" not in lee.get("/api/options").json()["subjects"]
 
@@ -318,7 +320,7 @@ def test_another_persons_packet_looks_like_one_that_does_not_exist(old_sample, s
     for method, path in routes("{job_id}"):
         for other in (lee, boss):  # an admin manages people, not their packets
             body = {"message": "use 4 columns"} if path.endswith("/chat") else None
-            r = other.request(method, path.format(job_id=job["id"]), json=body)
+            r = other.request(method, path.format(job_id=job["id"], side="after", page=1), json=body)
             assert (r.status_code, r.json()) == (404, {"detail": "job not found"}), (method, path)
     assert lee.get("/api/packets").json() == []
     assert [p["id"] for p in dana.get("/api/packets").json()] == [job["id"]]
@@ -346,13 +348,14 @@ def test_history_outlives_the_files_and_then_ends(old_sample, skin_path, monkeyp
     entry = client.get("/api/packets").json()[0]
     assert entry["status"] == "Files deleted" and entry["available"] is False
 
-    packets.purge(days=1)
+    history.purge(days=1)
     assert len(client.get("/api/packets").json()) == 1
-    packets.purge(days=0)
+    history.purge(days=0)
     assert client.get("/api/packets").json() == []
 
 
-def test_history_shows_what_needs_a_review_and_skips_rejected_files(make_docx):
+def test_history_shows_what_needs_a_review_and_skips_rejected_files(skin_path, monkeypatch):
+    monkeypatch.setattr(settings, "skin_path", skin_path)
     client = person()
     upload(client, ROOT / "samples" / "second_example_suffixes.docx", name="Suffixes.docx")
     client.post("/api/jobs", files={"file": ("bad.docx", b"no")}, data={"level": "D", "subject": "ELA", "week": "1"})
@@ -430,14 +433,14 @@ def test_a_layout_can_be_switched_off_and_on(old_sample, skin_path, monkeypatch)
     monkeypatch.setattr(settings, "skin_path", skin_path)
     admin = person("boss@example.com", "Boss", is_admin=True)
     layout = admin.get("/api/admin/layouts").json()[0]
-    assert layout["id"] == "ela_prefix_spelling" and layout["on"] is True and layout["contents"].startswith("Title, ")
+    assert layout["id"] == "ela_prefix_spelling" and layout["on"] is True
 
     url = "/api/admin/layouts/ela_prefix_spelling"
     assert admin.post(url, json={"on": False}).status_code == 200
     assert admin.get("/api/admin/layouts").json()[0]["on"] is False
-    assert upload(admin, old_sample)["state"] == "PREVIEW_PENDING"  # treated as new again
+    assert upload(admin, old_sample)["to_review"] is True  # treated as new again
     admin.post(url, json={"on": True})
-    assert upload(admin, old_sample)["state"] == "OUTPUT_VALIDATED"
+    assert upload(admin, old_sample)["to_review"] is False
     assert admin.post("/api/admin/layouts/..%2Fx", json={"on": False}).status_code == 404
 
 

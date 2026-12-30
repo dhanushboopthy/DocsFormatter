@@ -1,17 +1,17 @@
-// Plain-JS UI. One step is shown at a time: upload -> (new layout? review + feedback) -> result.
-// API contract: docs/DESIGN.md section 10. All server text goes in via textContent, never innerHTML;
-// the preview HTML (ours, escaped) is shown in a sandboxed iframe.
+// The main page. One view is shown at a time: all documents -> formatting -> (new layout? review) -> finished.
+// API contract: docs/DESIGN.md section 10. All server text goes in via textContent, never innerHTML.
 
-import { $, api, postJson, request, show, showPerson } from "./api.js";
-import { chooseFiles, chosenFiles, closeBatch, missingWeek, openBatch, sendBatch, setTools } from "./batch.js";
+import { $, api, chips, el, plural, postJson, show, showPerson, title } from "./api.js";
+import { closeBatch, forget, openBatch, sendBatch, setTools } from "./batch.js";
+import { fill, kindOf, said } from "./cards.js";
+import { scrollTogether, showPages } from "./pages.js";
 
+const VIEWS = ["step-upload", "step-working", "step-review", "step-output", "step-problem", "step-batch"];
 const OUTPUT_STATES = ["OUTPUT_VALIDATED", "DELIVERED"];
-const RETRY_STATES = ["VALIDATED", "FINGERPRINTED", "REJECTED"];  // uploaded, but neither planned nor converted
-const GONE = "That packet is no longer on the server. Please upload it again.";
-const form = $("upload-form");
+const READY = "Your document is ready";
+const GONE ="That document is no longer on the server. Please upload it again.";
 
 let job = null;
-let justSaved = false;
 let maxBatch = 30;
 
 // ---- helpers ---------------------------------------------------------------------------------
@@ -23,154 +23,108 @@ function setStatus(text, isError = false) {
   $("upload-status").classList.toggle("error", isError);
   if (isError) $("upload-status").scrollIntoView({ block: "nearest" });
 }
+const statusError = (message) => setStatus(message, true);
 
-// What is offered under the message about the last packet.
-function hideOffers() {
-  ["retry", "failed-report"].forEach((id) => show(id, false));
+function showView(id) {
+  VIEWS.forEach((v) => show(v, v === id));
+  const inside = !["step-upload", "step-batch"].includes(id);
+  show("crumb", id !== "step-upload");
+  show("switch", inside);
+  show("tabs", id === "step-upload");
+  document.body.classList.toggle("fixed", id === "step-review");  // the two columns scroll, not the page
+  if (id === "step-upload") loadPackets();
 }
 
+// While the server works on the document that is on screen: nothing can be pressed, and the old pages are dimmed.
 function busy(on) {
-  document.querySelectorAll("button").forEach((b) => { b.disabled = on; });
   show("progress", on);
+  document.body.classList.toggle("updating", on);
+  document.querySelectorAll("main button, main input, main select").forEach((e) => { e.disabled = on; });
 }
 
-function listItem(text, kind = "") {
-  const li = document.createElement("li");
-  li.textContent = text;
-  if (kind) li.className = kind;  // ok / warn / err / user / system: styled in styles.css
-  return li;
+function showWorking(name, text = "") {
+  $("doc-name").textContent = $("working-text").textContent = name;
+  if (text) $("working-text").textContent = text;
+  showView("step-working");
 }
 
-function frame(title) {
-  const el = document.createElement("iframe");
-  el.title = title;
-  return el;
-}
+const fillNotes = (id, warnings) => $(id).replaceChildren(...(warnings || []).map((w) => el("li", {}, w)));
 
-// ---- rendering: one function decides what is visible from the job's state ----------------------------
-
-function renderSteps(current) {
-  const order = ["nav-upload", "nav-review", "nav-result"];
-  order.forEach((id, i) => {
-    $(id).classList.toggle("done", i < order.indexOf(current));
-    if (id === current) $(id).setAttribute("aria-current", "step");
-    else $(id).removeAttribute("aria-current");
-  });
-}
-
-async function renderPreview() {
-  const res = await request(`/api/jobs/${job.id}/preview`);
-  const el = frame("Layout preview");
-  el.setAttribute("sandbox", "");  // no scripts, no forms: the preview is structure only
-  el.srcdoc = await res.text();
-  $("preview-frame").replaceChildren(el);
-}
-
-function renderChat() {
-  $("chat-log").replaceChildren(...job.chat.map((m) => listItem(m.text, m.from)));
-  $("chat-log").scrollTop = $("chat-log").scrollHeight;
-}
-
-function renderPages(report) {
-  show("pages", Boolean(report.old_pages));
-  if (!report.old_pages) return;
-  const most = Math.max(report.old_pages, report.new_pages);
-  for (const [id, count] of [["pages-old", report.old_pages], ["pages-new", report.new_pages]]) {
-    $(id).style.width = `${(count / most) * 100}%`;
-    $(`${id}-text`).textContent = count === 1 ? "1 page" : `${count} pages`;
-  }
-  const saved = Math.round(report.page_reduction * 100);
-  $("pages-note").textContent = `${saved > 0 ? `${saved}% fewer pages. ` : ""}Page counts are approximate and can differ slightly in Word.`;
-}
-
-function renderOutput() {
-  const report = job.report || {};
-  const { level, subject, week } = job.details;
-  $("result-name").textContent = [job.file_name, `Level ${level}`, subject, `Week ${week}`].filter(Boolean).join(", ");
-  renderPages(report);
-
-  const parts = job.watermark === "none" ? "header and footer are present (no watermark, as chosen)" : "header, footer and watermark are present";
-  const items = [];
-  if (report.ok) items.push([`All checks passed: the file is valid, nothing was lost, and the ${parts}.`, "ok"]);
-  (report.errors || []).forEach((e) => items.push([e, "err"]));
-  (report.warnings || []).forEach((w) => items.push([w, "warn"]));
-  $("validation").replaceChildren(...items.map(([text, kind]) => listItem(text, kind)));
-
-  show("download-report", Boolean(job.report_link));
-  $("download-report").href = job.report_link || "#";
-  $("download-docx").href = job.downloads.docx || "#";
-  const pdf = job.downloads.pdf;
-  show("pdf-part", Boolean(pdf));
-  show("pdf-frame", Boolean(pdf));
-  $("view-pdf").href = pdf || "#";
-  $("pdf-frame").replaceChildren();
-  if (pdf) {
-    const el = frame("The converted packet");
-    el.src = pdf;  // a new frame each time, so a reconverted file is loaded again
-    $("pdf-frame").append(el);
-  }
-}
+// ---- one function decides what is on screen from the document's state ------------------------------------
 
 async function render(next) {
   job = next;
-  if (job.state === "LAYOUT_WAITING" && job.batch) {  // nothing to see here: another packet is reviewed first
+  if (job.state === "LAYOUT_WAITING" && job.batch) {  // nothing to see here: another document is reviewed first
     location.hash = `batch-${job.batch}`;
     return;
   }
   closeBatch();
+  $("doc-name").textContent = title(job.file_name);
   show("batch-back", Boolean(job.batch));
-  $("save-layout-why").textContent = job.batch
-    ? "Packets uploaded together with this one may be waiting for this layout. Save it to convert them."
-    : "Save it and packets built the same way will convert without a review.";
-  $("batch-back").firstElementChild.href = `#batch-${job.batch}`;
-  const pending = job.state === "PREVIEW_PENDING";
-  const output = OUTPUT_STATES.includes(job.state);
-  const draft = Boolean(job.rulebook) && job.rulebook.status === "draft";
-  const canRetry = RETRY_STATES.includes(job.state) && !job.rulebook;
+  $("batch-back").href = `#batch-${job.batch}`;
+  // Kept in the address, so a refresh returns to this document instead of losing it.
+  history.replaceState(null, "", `#${job.id}`);
+  setStatus("");
+  if (!OUTPUT_STATES.includes(job.state)) renderProblem();
+  else if (job.to_review) renderReview();
+  else renderOutput();
+}
 
-  show("step-upload", !pending && !output);
-  show("step-preview", pending);
-  show("step-output", output);
-  show("step-chat", draft && (pending || output));
-  const rejected = job.state === "REJECTED";
-  show("retry", canRetry);
-  $("retry").textContent = rejected ? "Plan it again" : "Try again";
-  show("save-layout", output && draft);
-  show("start-over", pending || output || rejected);
-  show("saved-note", justSaved);
-  if (justSaved) {
-    $("saved-note").textContent = (job.messages[job.messages.length - 1] || "This layout is saved.")
-      + (job.batch ? " Packets uploaded together with this one that have the same layout are being converted now." : "");
+function renderReview() {
+  showView("step-review");  // before the pages: a column that is hidden has no height to scroll
+  for (const side of ["before", "after"]) {
+    $(`${side}-count`).textContent = job.pages[side] ? plural(job.pages[side], "page") : "";
+    showPages($(`${side}-pages`), job, side);
   }
-  renderSteps(output ? "nav-result" : pending ? "nav-review" : "nav-upload");
-  // Kept in the address, so a refresh returns to this packet instead of losing it.
-  history.replaceState(null, "", pending || output || canRetry ? `#${job.id}` : location.pathname);
+  fillNotes("review-notes", job.report && job.report.warnings);
+  const answers = job.chat.filter((m) => m.from === "system");
+  $("chat-note").textContent = answers.length ? answers[answers.length - 1].text : "";
+  $("chat-error").textContent = job.notice || "";  // said beside the box it is about
+}
 
-  const failed = job.state === "FAILED" || canRetry;
-  const problem = job.notice || (failed ? job.messages.join(" ") : "");
-  setStatus(problem, Boolean(problem) && (!rejected || Boolean(job.notice)));  // a rejected layout is no error
+function renderOutput() {
+  showView("step-output");
+  $("ready-title").textContent = READY;
+  $("result-name").textContent = title(job.file_name);
+  showPages($("pages"), job, "after");
+  fillNotes("output-notes", job.report && job.report.warnings);
+  setWatermark();
+  show("file-type", Boolean(job.downloads.pdf));
+  if (!job.downloads.pdf) document.querySelector("[name=kind][value=docx]").checked = true;
+  syncKind();
+  const { level, subject, week } = job.details;
+  $("header-now").textContent = `Level ${level}, ${subject}, Week ${week}`;
+  Object.assign($("level"), { value: level });
+  Object.assign($("subject"), { value: subject });
+  Object.assign($("week"), { value: week });
+  if (job.notice) setStatus(job.notice, true);
+}
 
-  show("failed-report", job.state === "FAILED" && Boolean(job.report_link));
-  $("failed-report").firstElementChild.href = job.report_link || "#";
-
-  renderChat();
-  if (pending) await renderPreview();
-  if (output) renderOutput();
+function renderProblem() {
+  const rejected = job.state === "REJECTED";
+  const failed = job.state === "FAILED";
+  showView("step-problem");
+  $("problem-title").textContent = rejected ? "You rejected this document" : "This document is not formatted yet";
+  if (failed) $("problem-title").textContent = "This document could not be formatted";
+  $("problem-text").textContent = job.notice || job.messages.join(" ") || "It was not finished. Please try again.";
+  show("retry", !failed);
+  show("failed-report", failed && Boolean(job.report_link));
+  $("failed-report").href = job.report_link || "#";
 }
 
 // ---- actions ---------------------------------------------------------------------------------------
 
-const statusError = (message) => setStatus(message, true);
-
-// The server answers at once and works on the packet in line. Ask again until it is done; its id is in the
+// The server answers at once and works on the document in line. Ask again until it is done; its id is in the
 // address from the start, so a refresh meanwhile comes back here.
 async function whenDone(next, onScreen) {
   let current = next;
   for (let failures = 0, wait = 300; current.working && onScreen(); wait = Math.min(wait * 1.5, 1500)) {
     history.replaceState(null, "", `#${current.id}`);
     // Only after a while: a free place is usually found at once.
-    if (current.working === "waiting" && wait > 600) setStatus("Waiting for other packets to finish first.");
-    else if ($("upload-status").textContent.startsWith("Waiting")) setStatus("Working on your packet.");
+    if (!$("step-working").hidden) {
+      $("working-text").textContent = current.working === "waiting" && wait > 600
+        ? "Waiting for other documents to finish first." : title(current.file_name);
+    }
     await new Promise((done) => { setTimeout(done, wait); });
     try {
       current = await api(`/api/jobs/${current.id}`);
@@ -183,7 +137,7 @@ async function whenDone(next, onScreen) {
   return current;
 }
 
-// What is on screen, as a number: every action, packet or batch that is opened gets the next one. An answer
+// What is on screen, as a number: every action, document or batch that is opened gets the next one. An answer
 // for something the user has left meanwhile is dropped; the server finishes that work all the same.
 let view = 0;
 
@@ -195,262 +149,204 @@ async function run(action, onError = statusError) {
   try {
     const next = await whenDone(await action(), onScreen);
     if (!onScreen()) return false;
+    busy(false);
     await render(next);
     return true;
   } catch (err) {
-    if (onScreen()) onError(err.message, err.status);
+    if (onScreen()) { busy(false); onError(err.message, err.status); }
     return false;
-  } finally {
-    if (onScreen()) busy(false);
   }
 }
 
-form.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  if (!form.file.files.length) { setStatus("Please choose a .docx file.", true); return; }
-  // Convert sits beside the folded details, so an empty field may not have been seen yet.
-  const customMark = form.watermark.value === "custom";
-  const many = chosenFiles().length > 0;
-  const missing = [
-    [form.subject, "Please enter the subject in Packet details.", !form.subject.value.trim()],
-    [form.week, "Please enter the week (1 to 52) in Packet details.", !many && !form.week.value.trim()],
-    [form.watermark_image, "Please choose a watermark image in Packet details.", customMark && !form.watermark_image.files.length],
-  ].find(([, , empty]) => empty);
-  if (missing) {
-    setDetailsOpen(true);
-    missing[0].focus();
-    setStatus(missing[1], true);
-    return;
-  }
-  const body = new FormData(form);
-  if (!customMark) body.delete("watermark_image");  // a picture is only sent when it is used
-  justSaved = false;
-  hideOffers();
-  if (many) {
-    const row = missingWeek();
-    if (row) {
-      row.input.focus();
-      setStatus(`Please enter the week (1 to 52) of "${row.file.name}".`, true);
-      return;
-    }
-    ["file", "week"].forEach((name) => body.delete(name));  // each packet has its own
-    setStatus("");
-    await sendBatch([...body]);
-    loadOptions();
-    return;
-  }
-  setStatus("Uploading and checking your packet. This can take up to a minute.");
-  await run(() => api("/api/jobs", { method: "POST", body }));
-  loadOptions();  // a subject that just converted is suggested from now on
-});
-
-$("start-over").addEventListener("click", () => {
+function goHome() {
   view += 1;
+  busy(false);
   job = null;
-  justSaved = false;
   closeBatch();
-  ["step-preview", "step-output", "step-chat", "start-over", "batch-back"].forEach((id) => show(id, false));
-  hideOffers();
-  show("step-upload", true);
   setStatus("");
-  renderSteps("nav-upload");
   history.replaceState(null, "", location.pathname);
-  $("chat-error").textContent = "";
-  $("chat-input").value = "";
-  form.file.value = "";
-  syncFile(true);
-  loadPackets();
-  form.file.focus();
-});
+  showView("step-upload");
+}
+["start-over", "all-documents", "problem-back"].forEach((id) => $(id).addEventListener("click", () => { goHome(); $("file").focus({ preventScroll: true }); }));
 
 $("retry").addEventListener("click", () => {
-  setStatus("Planning the layout again.");
-  return run(() => post("retry"));
+  const { id, file_name: name } = job;
+  showWorking(title(name));
+  run(() => postJson(`/api/jobs/${id}/retry`), async (message) => { await open(id); setStatus(message, true); });
 });
 
-$("approve-preview").addEventListener("click", () => {
-  setStatus("Converting your packet. This can take up to a minute.");
-  return run(() => post("preview/approve"));
+$("approve-output").addEventListener("click", async () => {
+  const waits = Boolean(job.batch);
+  if (await run(() => post("output/approve"))) {
+    setStatus(waits
+      ? "Approved. Documents uploaded together with this one that look the same are being formatted now."
+      : "Approved. Documents that look like this one are formatted without a review from now on.");
+  }
 });
-
-$("reject-preview").addEventListener("click", () => run(() => post("reject")));
 
 $("reject-output").addEventListener("click", () => {
-  // A result can be the work of several rounds of feedback, and it is gone after this.
-  if (confirm("Reject this layout? The converted file is deleted. Your packet stays, so it can be planned again.")) {
-    run(() => post("reject"));
-  }
+  // The pages can be the work of several rounds of changes, and they are gone after this.
+  if (confirm("Reject these pages? The formatted file is deleted. Your document stays, so you can try again.")) run(() => post("reject"));
 });
 
 $("chat-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const message = $("chat-input").value.trim();
-  if (!message) { $("chat-error").textContent = "Please describe what you would like changed."; return; }
-  $("chat-error").textContent = "";
-  setStatus("Updating the layout.");
-  const sent = await run(
-    () => post("chat", { message }),
-    (m) => { setStatus(""); $("chat-error").textContent = m; },
-  );
-  if (sent && job.notice) {  // said beside the message it is about
-    $("chat-error").textContent = job.notice;
-    setStatus("");
-  } else if (sent) $("chat-input").value = "";
+  $("chat-note").textContent = "";
+  $("chat-error").textContent = message ? "" : "Please write what should be different.";
+  if (!message) { $("chat-input").focus(); return; }
+  $("chat-note").textContent = "Updating the pages.";
+  const sent = await run(() => post("chat", { message }), (m) => { $("chat-note").textContent = ""; $("chat-error").textContent = m; });
+  if (sent && !job.notice) $("chat-input").value = "";
+  $("chat-input").focus();
 });
 
-// Ask for the packet first: a plain link to a deleted one would replace this page with the raw error.
-async function openFile(id, kind) {
+// ---- the finished document: download, watermark, page header ----------------------------------------------
+
+const kind = () => document.querySelector("[name=kind]:checked").value;
+const syncKind = () => { $("download-text").textContent = kind() === "pdf" ? "Download PDF" : "Download Word"; };
+document.querySelectorAll("[name=kind]").forEach((r) => r.addEventListener("change", syncKind));
+
+// Ask for the document first: a plain link to a deleted one would replace this page with the raw error.
+async function download(id, type) {
   try {
     const { downloads } = await api(`/api/jobs/${id}`);
-    if (!downloads[kind]) setStatus("This packet is being updated. Please try again in a moment.");
-    else if (kind === "pdf") window.open(downloads.pdf, "_blank", "noopener");
-    else location.assign(downloads.docx);  // sent as a download, so this page stays
+    if (!downloads[type]) { setStatus("This document is being updated. Please try again in a moment."); return false; }
+    const link = el("a", { href: downloads[type], download: true });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    return true;
   } catch (err) {
     setStatus(err.status === 404 ? GONE : err.message, true);
+    return false;
   }
 }
 
-[["download-docx", "docx"], ["view-pdf", "pdf"]].forEach(([id, kind]) => $(id).addEventListener("click", (e) => {
+let told;
+$("download").addEventListener("click", async () => {
+  setStatus("");
+  if (!await download(job.id, kind())) return;
+  clearTimeout(told);
+  $("download").classList.add("done");
+  $("download-text").textContent = "Download started";
+  told = setTimeout(() => { $("download").classList.remove("done"); syncKind(); }, 2500);
+});
+
+function setWatermark() {
+  document.querySelector(`[name=watermark][value=${job.watermark}]`).checked = true;
+  show("other-image", job.watermark === "custom");
+}
+
+function changeDetails(fields) {
+  const body = new FormData();
+  Object.entries(fields).forEach(([name, value]) => body.append(name, value));
+  setStatus("");
+  $("ready-title").textContent = "Updating the pages";
+  return run(() => api(`/api/jobs/${job.id}/details`, { method: "POST", body }), (message) => {
+    $("ready-title").textContent = READY;
+    setWatermark();
+    setStatus(message, true);
+  });
+}
+
+$("watermark").addEventListener("change", (e) => {
+  if (e.target.name !== "watermark") return;
+  if (e.target.value === "custom") $("watermark-image").click();
+  else changeDetails({ watermark: e.target.value });
+});
+$("other-image").addEventListener("click", () => $("watermark-image").click());
+$("watermark-image").addEventListener("cancel", setWatermark);  // nothing chosen: as it was
+$("watermark-image").addEventListener("change", () => {
+  const [picture] = $("watermark-image").files;
+  if (picture) changeDetails({ watermark: "custom", watermark_image: picture });
+  else setWatermark();
+  $("watermark-image").value = "";  // so the same picture can be chosen again
+});
+// A template without a watermark picture that a browser can show: the name is enough.
+document.querySelector(".sample img").addEventListener("error", (e) => e.target.remove());
+
+$("header-form").addEventListener("submit", (e) => {
   e.preventDefault();
-  openFile(job.id, kind);
-}));
-
-$("approve-output").addEventListener("click", async () => {
-  justSaved = true;
-  if (!await run(() => post("output/approve"))) justSaved = false;
+  const [level, subject, week] = ["level", "subject", "week"].map((id) => $(id).value.trim());
+  if (!subject) { setStatus("Please enter a subject.", true); $("subject").focus(); return; }
+  if (!week) { setStatus("Please enter the week (1 to 52).", true); $("week").focus(); return; }
+  changeDetails({ level, subject, week });
 });
 
-// ---- the upload form ---------------------------------------------------------------------------------
+// ---- adding documents ---------------------------------------------------------------------------------
 
-// Packet details (level, subject, week, watermark) stay folded until opened with the toggle. The values
-// that will be used are always written beside it, so nothing is applied unseen.
-function setDetailsOpen(open) {
-  $("details-toggle").setAttribute("aria-expanded", String(open));
-  show("packet-details", open);
+async function start(files) {
+  const docx = files.filter((f) => f.name.toLowerCase().endsWith(".docx"));
+  const others = files.filter((f) => !docx.includes(f)).map((f) => `"${f.name}"`).join(", ");
+  if (!files.length) return;
+  if (!docx.length) { setStatus(`${others} ${files.length === 1 ? "is not a Word file" : "are not Word files"}. Please choose .docx files.`, true); return; }
+  if (docx.length > maxBatch) { setStatus(`You chose ${docx.length} documents. At most ${maxBatch} can be formatted together.`, true); return; }
+  setStatus("");
+  const leftOut = () => { if (others) setStatus(`Left out, as only Word files (.docx) can be formatted: ${others}.`, true); };
+  if (docx.length > 1) {
+    const sending = sendBatch(docx);
+    leftOut();
+    await sending;
+    return;
+  }
+  const body = new FormData();
+  body.append("file", docx[0]);
+  showWorking(title(docx[0].name), "Uploading and checking your document");
+  await run(() => api("/api/jobs", { method: "POST", body }), (message) => { showView("step-upload"); setStatus(message, true); });
+  leftOut();
 }
 
-function syncSummary() {
-  const mark = { default: "default watermark", custom: "own watermark", none: "no watermark" }[form.watermark.value];
-  $("details-summary").textContent = [
-    `Level ${form.level.value}`, form.subject.value.trim() || "no subject",
-    chosenFiles().length ? "" : form.week.value ? `Week ${form.week.value}` : "no week", mark,
-  ].filter(Boolean).join(", ");
-}
-
-function fileSize(bytes) {
-  return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
-const emptyDrop = { name: [...$("file-name").childNodes], hint: $("drop-hint").textContent };
-
-// Runs on change and on load: browsers such as Firefox keep a chosen file across a reload
-// without firing `change`. Only a real change clears the message: on load it may be one just shown.
-function syncFile(changed = false) {
-  const many = form.file.files.length > 1;
-  show("week-field", !many);
-  $("convert").textContent = "Convert";
-  if (many) { syncFiles(); return; }
-  chooseFiles([]);
-  const file = form.file.files[0];
-  const isDocx = Boolean(file) && file.name.toLowerCase().endsWith(".docx");
-  if (file && !isDocx) setStatus(`"${file.name}" is not a Word file. Please choose a .docx packet.`, true);
-  else if (changed) setStatus("");
-  $("drop").classList.toggle("chosen", isDocx);
-  $("file-name").replaceChildren(...(isDocx ? [file.name] : emptyDrop.name));
-  $("drop-hint").textContent = isDocx ? `${fileSize(file.size)}. Select to choose a different file.` : emptyDrop.hint;
-  hideOffers();
-  show("upload-actions", isDocx);
-  if (!isDocx) setDetailsOpen(false);
-  if (isDocx) suggestWeek(file);
-  syncSummary();
-}
-
-// Several files: one level, subject and watermark for all, and a week for each in the list.
-function syncFiles() {
-  const all = [...form.file.files];
-  const docx = all.filter((f) => f.name.toLowerCase().endsWith(".docx"));
-  const others = all.filter((f) => !docx.includes(f)).map((f) => `"${f.name}"`);
-  const tooMany = docx.length > maxBatch;
-  const usable = docx.length > 0 && !tooMany;
-  if (tooMany) setStatus(`You chose ${docx.length} packets. At most ${maxBatch} can be converted together.`, true);
-  else if (others.length) setStatus(`Left out, as only Word files (.docx) can be converted: ${others.join(", ")}.`, true);
-  else setStatus("");
-  chooseFiles(usable ? docx : []);
-  $("drop").classList.toggle("chosen", usable);
-  $("file-name").replaceChildren(...(usable ? [`${docx.length} packets chosen`] : emptyDrop.name));
-  $("drop-hint").textContent = usable ? "Select to choose different files." : emptyDrop.hint;
-  $("convert").textContent = `Convert ${docx.length} packets`;
-  hideOffers();
-  show("upload-actions", usable);
-  if (!usable) setDetailsOpen(false);
-  syncSummary();
-}
-
-// Same file name as an earlier packet: suggest the week after its last converted one (1 if new).
-// Only a suggestion: the user can still change it in Packet details.
-async function suggestWeek(file) {
-  try {
-    const { week } = await postJson("/api/weeks/next", { name: file.name });
-    if (form.file.files[0] === file) form.week.value = week;  // still the chosen file
-  } catch { /* no suggestion: the user fills the week in */ }
-  syncSummary();
-}
-
-// The image picker only shows for "My own image"; on load too, as browsers keep the choice on reload.
-function syncWatermark() {
-  show("watermark-image-field", $("watermark").value === "custom");
-}
-
-form.file.addEventListener("change", () => syncFile(true));
-form.addEventListener("input", syncSummary);
-$("watermark").addEventListener("change", syncWatermark);
-$("details-toggle").addEventListener("click", () => {
-  setDetailsOpen($("details-toggle").getAttribute("aria-expanded") !== "true");
+$("file").addEventListener("change", () => {
+  const files = [...$("file").files];
+  $("file").value = "";  // so the same file can be chosen again
+  start(files);
 });
-window.addEventListener("pageshow", () => { if (!job) syncFile(); syncWatermark(); });
 
-// The invisible file input covers the drop area, so browsers accept a drop on it themselves; this adds the
-// highlight, and stops a file dropped beside it from replacing the page.
+// The invisible file input covers the drop area, so browsers accept a drop on it themselves. A file dropped
+// anywhere else on the list of documents counts too, and never replaces the page.
 let dragDepth = 0;
 const highlight = (on) => $("drop").classList.toggle("over", on);
-$("drop").addEventListener("dragenter", () => { dragDepth += 1; highlight(true); });
-$("drop").addEventListener("dragleave", () => { dragDepth -= 1; if (dragDepth <= 0) { dragDepth = 0; highlight(false); } });
-$("drop").addEventListener("drop", () => { dragDepth = 0; highlight(false); });
-["dragover", "drop"].forEach((type) => window.addEventListener(type, (e) => {
-  if (!(e.target instanceof HTMLInputElement && e.target.type === "file")) e.preventDefault();
-}));
+window.addEventListener("dragenter", () => { dragDepth += 1; highlight(true); });
+window.addEventListener("dragleave", () => { dragDepth -= 1; if (dragDepth <= 0) { dragDepth = 0; highlight(false); } });
+const onInput = (e) => e.target instanceof HTMLInputElement && e.target.type === "file";
+window.addEventListener("dragover", (e) => { if (!onInput(e)) e.preventDefault(); });
+window.addEventListener("drop", (e) => {
+  dragDepth = 0;
+  highlight(false);
+  if (onInput(e)) return;
+  e.preventDefault();
+  if (!$("step-upload").hidden) start([...e.dataTransfer.files]);
+});
 
-// ---- start -----------------------------------------------------------------------------------------
-
-async function loadOptions() {
-  let options;
-  try { options = await api("/api/options"); } catch (err) { setStatus(err.message, true); return; }
-  const { levels, subjects } = options;
-  maxBatch = options.max_batch;
-  const chosen = $("level").value;  // refreshed after each conversion: keep the user's level
-  $("level").replaceChildren(...levels.map((l) => new Option(l, l)));
-  if (levels.includes(chosen)) $("level").value = chosen;
-  // Subject is typed freely; the datalist only suggests. Prefill the first suggestion once.
-  $("subject-options").replaceChildren(...subjects.map((s) => Object.assign(document.createElement("option"), { value: s })));
-  if (!$("subject").value && subjects.length) $("subject").value = subjects[0];
-  syncSummary();
-}
+// ---- opening what is in the address ------------------------------------------------------------------------
 
 setTools({
-  download: (id) => openFile(id, "docx"),
+  open: (id) => { location.hash = id; },
+  download: (id) => download(id, "docx"),
   status: setStatus,
+  leave: goHome,
   enter() {
+    if ($("step-batch").hidden) setStatus("");
     view += 1;
-    busy(false);  // an action of the packet just left may have switched the buttons off
+    busy(false);  // an action of the document just left may have switched the buttons off
     job = null;
-    justSaved = false;
-    ["step-upload", "step-preview", "step-output", "step-chat", "batch-back"].forEach((id) => show(id, false));
-    hideOffers();
-    show("start-over", true);
-    renderSteps("nav-result");
-    setStatus("");
+    show("batch-back", false);
+    showView("step-batch");
   },
 });
+
+function open(id) {
+  return run(async () => {
+    const found = await api(`/api/jobs/${id}`);
+    if (found.working) showWorking(title(found.file_name));
+    return found;
+  }, (message, status) => {
+    if (status === 404) { goHome(); setStatus(GONE, true); return; }
+    showView("step-upload");  // the address stays: a refresh can still work
+    setStatus(message, true);
+  });
+}
 
 async function resume() {
   const id = location.hash.slice(1);
@@ -459,68 +355,84 @@ async function resume() {
       await openBatch(id.slice(6));
     } catch (err) {
       if (err.status !== 404) { setStatus(err.message, true); return; }
-      $("start-over").click();
-      setStatus("Those packets are no longer on the server. Please upload them again.", true);
+      goHome();
+      setStatus("Those documents are no longer on the server. Please upload them again.", true);
     }
     return;
   }
-  if (!/^[0-9a-f]{32}$/.test(id)) return;
-  show("step-upload", false);
-  await run(async () => {
-    const found = await api(`/api/jobs/${id}`);
-    if (found.working) setStatus("Your packet is still being converted. The result will show here.");
-    return found;
-  }, (message, status) => {
-    show("step-upload", true);
-    if (status === 404) history.replaceState(null, "", location.pathname);  // otherwise a refresh can still work
-    setStatus(status === 404 ? GONE : message, true);
-  });
+  if (/^[0-9a-f]{32}$/.test(id)) await open(id);
+  else goHome();
 }
+window.addEventListener("hashchange", resume);
 
-// ---- my packets --------------------------------------------------------------------------------------
+// ---- all documents ------------------------------------------------------------------------------------------
 
-function packetItem(p) {
-  const li = document.createElement("li");
-  const name = document.createElement(p.available ? "a" : "span");
-  name.textContent = p.file_name || "Packet";
-  if (p.available) name.href = `#${p.id}`;  // opens it: see the hashchange listener
-  const details = document.createElement("span");
-  const when = new Date(p.created_at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-  details.className = "packet-details";
-  details.textContent = [`Level ${p.level}, ${p.subject}, Week ${p.week}`, when, p.problem].filter(Boolean).join(". ");
-  const status = document.createElement("span");
-  status.className = "packet-status";
-  status.textContent = p.status;
-  li.append(name, details, status);
-  if (p.status === "Ready") {
-    const download = document.createElement("button");
-    download.type = "button";
-    download.className = "secondary";
-    download.textContent = "Download";
-    download.setAttribute("aria-label", `Download ${name.textContent}`);
-    download.addEventListener("click", () => openFile(p.id, "docx"));
-    li.append(download);
-  }
-  return li;
+let filter = "";
+function sift() {
+  const word = $("find").value.trim().toLowerCase();
+  const all = [...$("packet-list").children];
+  all.forEach((li) => { li.hidden = !((!filter || li.dataset.kind === filter) && li.dataset.name.includes(word)); });
+  show("no-packets", !all.length);
+  show("no-match", all.length > 0 && all.every((li) => li.hidden));
 }
+chips("filters", (value) => { filter = value; sift(); });
+$("find").addEventListener("input", sift);
 
+const listActions = {
+  open: (id) => { location.hash = id; },
+  download: (id) => download(id, "docx"),
+  failed: statusError,
+  retry: (id) => { showWorking(""); run(() => postJson(`/api/jobs/${id}/retry`), (message) => { showView("step-upload"); setStatus(message, true); }); },
+  deleted: async (name, id) => {
+    forget(id);
+    await loadPackets();
+    setStatus(`"${name}" is deleted.`);
+    $("my-packets").querySelector("h2").focus();  // the button that had the focus is gone
+  },
+};
+
+let again;
 async function loadPackets() {
+  clearTimeout(again);
   try {
     const packets = await api("/api/packets");
-    $("packet-list").replaceChildren(...packets.map(packetItem));
-    show("no-packets", !packets.length);
+    fill($("packet-list"), packets, listActions);
+    sift();
+    if (packets.some((p) => p.working)) again = setTimeout(() => { if (!$("step-upload").hidden) loadPackets(); }, 1500);
   } catch { /* the list is a convenience: the page works without it */ }
+}
+
+// The other documents, from the name of the one that is open.
+$("switch").addEventListener("toggle", async () => {
+  if (!$("switch").open) return;
+  let packets = [];
+  try { packets = await api("/api/packets"); } catch (err) { setStatus(err.message, true); }
+  $("switch-list").replaceChildren(...packets.filter((p) => p.available).slice(0, 12).map((p) => el("li", {},
+    el("a", { href: `#${p.id}`, "aria-current": job && p.id === job.id ? "true" : null },
+      el("span", {}, title(p.file_name)), el("small", { "data-kind": kindOf(p.status) }, said(p.status))))));
+});
+document.addEventListener("click", (e) => { if (!e.target.closest("#switch summary")) $("switch").open = false; });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && $("switch").open) { $("switch").open = false; $("switch").querySelector("summary").focus(); }
+});
+
+// ---- start -----------------------------------------------------------------------------------------
+
+async function loadOptions() {
+  try {
+    const { levels, subjects, max_batch: most } = await api("/api/options");
+    maxBatch = most;
+    $("level").replaceChildren(...levels.map((l) => new Option(l, l)));
+    if (job) $("level").value = job.details.level;
+    $("subject-options").replaceChildren(...subjects.map((s) => el("option", { value: s })));
+  } catch (err) { setStatus(err.message, true); }
 }
 
 async function loadPerson() {
   try { show("manage", (await showPerson()).is_admin); } catch { /* a sign-in problem shows with the next action */ }
 }
 
-window.addEventListener("hashchange", resume);
-
+scrollTogether($("before-pages").parentElement, $("after-pages").parentElement);
 loadPerson();
 loadOptions();
-loadPackets();
-syncFile();
-syncWatermark();
 resume();

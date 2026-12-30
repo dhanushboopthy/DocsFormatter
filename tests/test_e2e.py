@@ -17,9 +17,10 @@ import respx
 from fastapi.testclient import TestClient
 from test_privacy import VOCAB
 
-from app.ai_client import DRAFT_INTRO, REVISE_INTRO, REVISE_LABELS, SYSTEM_PROMPT, _mock_proposal
+from app.ai_client import REVISE_INTRO, REVISE_LABELS, SYSTEM_PROMPT
 from app.config import settings
 from app.docx_parts import NS, W_NS, open_package
+from app.planner import draft_rulebook
 
 ROOT = Path(__file__).resolve().parent.parent
 SECOND = ROOT / "samples" / "second_example_suffixes.docx"
@@ -62,10 +63,8 @@ def real_client(client, monkeypatch):
 def simulated_model(request: httpx.Request) -> httpx.Response:
     """A stand-in model that only knows what the request tells it."""
     user = json.loads(request.content)["messages"][1]["content"]
-    if user.startswith("Draft a rulebook"):
-        proposal = _mock_proposal(json.loads(user[user.index("{"):]))
-    else:
-        proposal = json.loads(re.search(r"Current rulebook proposal:\n(\{.*\})\nLayout metadata:", user, re.S).group(1))
+    proposal = json.loads(re.search(r"Current rulebook proposal:\n(\{.*\})\nLayout metadata:", user, re.S).group(1))
+    proposal["layout"]["body_font"]["size_pt"] = 13
     return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(proposal)}}]})
 
 
@@ -83,36 +82,33 @@ def second_example_words() -> set[str]:
 
 # ---- privacy, end to end ---------------------------------------------------------------------------
 
-def test_example_2_sends_only_structure_to_the_ai(real_client):
-    with respx.mock(base_url=BASE) as router:
+def test_only_a_change_the_user_asks_for_goes_to_the_ai_and_only_with_the_structure(real_client):
+    with respx.mock(base_url=BASE, assert_all_called=False) as router:
         route = router.post("/chat/completions").mock(side_effect=simulated_model)
         job = upload(real_client, SECOND, level="A", week="3")
-        assert job["state"] == "PREVIEW_PENDING", job
-        real_client.post(f"/api/jobs/{job['id']}/chat", json={"message": CHAT})
-        real_client.post(f"/api/jobs/{job['id']}/preview/approve")
+        assert job["to_review"] is True, job
+        assert route.call_count == 0  # a new layout is planned without the AI
+        changed = real_client.post(f"/api/jobs/{job['id']}/chat", json={"message": CHAT}).json()
+        assert changed["rulebook"]["version"] == 2 and "Text 13 pt" in changed["chat"][1]["text"]
         done = real_client.post(f"/api/jobs/{job['id']}/output/approve").json()
     assert done["rulebook"]["status"] == "approved"
 
-    requests = [json.loads(c.request.content) for c in route.calls]
-    assert len(requests) == 2  # the draft and the revision, nothing else
-
-    assert all(r["messages"][0] == {"role": "system", "content": SYSTEM_PROMPT} for r in requests)
-
-    draft_user = requests[0]["messages"][1]["content"]
-    metadata = json.loads(draft_user[draft_user.index("{"):])
+    assert route.call_count == 1  # the change, nothing else
+    request = json.loads(route.calls.last.request.content)
+    assert request["messages"][0] == {"role": "system", "content": SYSTEM_PROMPT}
+    user = request["messages"][1]["content"]
+    metadata = json.loads(re.search(r"Layout metadata:\n(\{.*\})\n", user)[1])
     data_words = words(json.dumps({k: v for k, v in metadata.items() if k != "fingerprint_hash"}))
-    assert data_words <= VOCAB  # the draft carries only roles, operations, styles and fixed keys
-
-    assert CHAT in requests[1]["messages"][1]["content"]  # the user's own words go through as typed
+    assert data_words <= VOCAB  # only roles, operations, styles and fixed keys
+    assert CHAT in user  # the user's own words go through as typed
 
     # Anything fixed by the code is not a leak: vocabulary, prompts, the instruction wording, the rulebook
     # structure generated from the metadata, and the user's own chat words.
-    fixed = (VOCAB | words(SYSTEM_PROMPT) | words(CHAT) | words(DRAFT_INTRO) | words(REVISE_INTRO)
-             | words(" ".join(REVISE_LABELS)) | words(json.dumps(_mock_proposal(metadata))))
+    fixed = (VOCAB | words(SYSTEM_PROMPT) | words(CHAT) | words(REVISE_INTRO)
+             | words(" ".join(REVISE_LABELS)) | words(json.dumps(draft_rulebook(metadata))))
     leakable = second_example_words() - fixed
     assert len(leakable) > 20, "the check needs plenty of document words to look for"
-    for r in requests:
-        assert words(json.dumps(r)) & leakable == set()
+    assert words(json.dumps(request)) & leakable == set()
 
 
 def test_the_leak_check_itself_catches_a_leak(real_client, monkeypatch):
@@ -123,7 +119,8 @@ def test_the_leak_check_itself_catches_a_leak(real_client, monkeypatch):
     monkeypatch.setattr(pipeline, "build_metadata", lambda blocks, fp: {**original(blocks, fp), "oops": "joyful kindness"})
     with respx.mock(base_url=BASE) as router:
         route = router.post("/chat/completions").mock(side_effect=simulated_model)
-        upload(real_client, SECOND, level="A", week="3")
+        job = upload(real_client, SECOND, level="A", week="3")
+        real_client.post(f"/api/jobs/{job['id']}/chat", json={"message": CHAT})
     sent = words(json.dumps(json.loads(route.calls[0].request.content)))
     assert {"joyful", "kindness"} <= sent & second_example_words()
 
@@ -163,6 +160,9 @@ def test_example_1_end_to_end_with_real_page_savings(client, old_sample, tmp_pat
     assert job["report"]["page_reduction"] >= 0.30
     pdf = client.get(job["downloads"]["pdf"])
     assert pdf.status_code == 200 and pdf.headers["content-type"] == "application/pdf"
+    assert job["pages"] == {"before": job["report"]["old_pages"], "after": job["report"]["new_pages"]}
+    for side, last in job["pages"].items():  # the pages as people see them in the review
+        assert client.get(f"/api/jobs/{job['id']}/pages/{side}/{last}.jpg").content[:2] == b"\xff\xd8"
     header, footer = header_and_footer(client, job["downloads"]["docx"], tmp_path)
     assert "Level D" in header and "Week 1" in footer
 
@@ -172,9 +172,8 @@ def test_example_1_end_to_end_with_real_page_savings(client, old_sample, tmp_pat
 def test_example_2_end_to_end_with_real_page_savings(client, tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "check_pages", True)
     job = upload(client, SECOND, level="A", week="3")
-    assert job["state"] == "PREVIEW_PENDING"
-    client.post(f"/api/jobs/{job['id']}/chat", json={"message": CHAT})
-    done = client.post(f"/api/jobs/{job['id']}/preview/approve").json()
+    assert job["to_review"] is True
+    done = client.post(f"/api/jobs/{job['id']}/chat", json={"message": CHAT}).json()
     assert done["state"] == "OUTPUT_VALIDATED" and done["report"]["ok"]
     assert done["report"]["page_reduction"] >= 0.30
     header, footer = header_and_footer(client, done["downloads"]["docx"], tmp_path)

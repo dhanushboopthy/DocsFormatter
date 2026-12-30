@@ -10,10 +10,10 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from app import accounts, audit, packets, rulebook_store
+from app import accounts, audit, layout_names, packets, rulebook_store
 from app.config import settings
 from app.db import connect
-from app.preview import ROLE_LABELS, describe
+from app.describe import describe
 from app.security import cookie_name
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -49,7 +49,8 @@ class PersonChange(BaseModel):
 
 
 class LayoutChange(BaseModel):
-    on: bool
+    on: bool | None = None
+    name: str | None = Field(None, max_length=60)
 
 
 def _set_cookie(response: Response, token: str) -> None:
@@ -153,18 +154,19 @@ def reset_person(user_id: int = Depends(_not_yourself)) -> dict:
         raise HTTPException(status_code=404, detail="That person no longer exists.")
 
 
-def _contents(roles: list[str]) -> str:
-    """The kinds of block in a layout, in order, each once: "Title, Text, Table"."""
-    names = re.findall(r"[a-z][a-z_0-9]*", " ".join(roles))
-    return ", ".join(dict.fromkeys("Table" if n.startswith("table_") else ROLE_LABELS.get(n, "Block") for n in names))
+DRAWN = 40  # blocks of a layout: more than the first page of one
 
 
 @admin.get("/layouts")
 def layouts() -> list[dict]:
-    approved = audit.approvals()
-    return [{"id": x["id"], "version": x["version"], "versions": x["versions"], "saved_at": x["saved_at"], "on": x["on"],
+    """The saved layouts, the oldest first. `blocks` are the kinds of block in order ("title", "table_3col"), to draw
+    a small page from. There is no picture of a real page: that would be text of a document kept for ever."""
+    approved, names = audit.approvals(), layout_names.all_names()
+    found = sorted(rulebook_store.layouts(settings.rulebooks_dir), key=lambda x: (x["saved_at"], x["id"]))
+    return [{"id": x["id"], "name": names.get(x["id"], f"Layout {number}"), "version": x["version"], "versions": x["versions"],
+             "saved_at": x["saved_at"], "on": x["on"],
              "approved": approved.get((x["id"], x["version"])),  # None: from before there was a record
-             "contents": _contents(x["roles"])} for x in rulebook_store.layouts(settings.rulebooks_dir)]
+             "blocks": re.findall(r"[a-z][a-z_0-9]*", " ".join(x["roles"]))[:DRAWN]} for number, x in enumerate(found, 1)]
 
 
 @admin.get("/layouts/history")
@@ -202,7 +204,9 @@ def change_layout(layout_id: str, body: LayoutChange, request: Request) -> dict:
     found = next((x for x in rulebook_store.layouts(settings.rulebooks_dir) if x["id"] == layout_id), None)
     if found is None:
         raise HTTPException(status_code=404, detail="That layout no longer exists.")
-    if found["on"] != body.on:
+    if body.name is not None:
+        layout_names.give(layout_id, " ".join(body.name.split()))
+    if body.on is not None and found["on"] != body.on:
         with connect() as db:
             audit.record(db, audit.ON if body.on else audit.OFF, layout_id, found["version"], request.state.user.id)
             rulebook_store.switch(layout_id, body.on, settings.rulebooks_dir)

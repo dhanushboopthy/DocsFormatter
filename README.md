@@ -1,12 +1,15 @@
-# ELA Packet Formatter (POC)
+# Document Formatter
+
+(Before December 2026: ELA Packet Formatter. In the code and in these documents a "packet" is one document of
+homework; the pages of the app only say "document".)
 
 Converts weekly ELA homework packets (`.docx`) from the "Old" plain format into the fixed
 "New" house style: header, footer and watermark on every page, cleaner headings, and a more
 space-efficient layout (target: about 30% fewer pages, no content lost).
 
-If an uploaded file is in a layout the service has not seen before, an LLM drafts a
-**rulebook** from the file's *structure metadata only* (never its text). The user previews it,
-approves it, and it is saved for all future packets with that layout.
+If an uploaded file is in a layout the service has not seen before, the app plans a **rulebook** by its own rules
+and converts the file. The user compares the real pages, before and after, asks for changes if needed and approves
+them. Then the rulebook is saved for all future packets with that layout.
 
 ## Documentation
 
@@ -16,6 +19,7 @@ approves it, and it is saved for all future packets with that layout.
 | [docs/RULEBOOK_SPEC.md](docs/RULEBOOK_SPEC.md) | Rulebook JSON format, operation list, hard floors, allowed-edit rules |
 | [docs/WORD_FEATURES.md](docs/WORD_FEATURES.md) | What is kept, changed or refused in a packet |
 | [docs/SERVER.md](docs/SERVER.md) | Putting the app on a server: HTTPS, backups, the alarm, new versions |
+| [docs/WINDOWS.md](docs/WINDOWS.md) | The app as a program for one Windows computer |
 | [docs/TESTER_GUIDE.md](docs/TESTER_GUIDE.md) | For the client's testers: how to use the app, what to look at, what to send back |
 | [docs/SAMPLE_ANALYSIS.md](docs/SAMPLE_ANALYSIS.md) | Evidence from the Old vs New sample pair |
 | [docs/OPEN_QUESTIONS.md](docs/OPEN_QUESTIONS.md) | What we still need from the client |
@@ -26,15 +30,26 @@ approves it, and it is saved for all future packets with that layout.
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
-cp env.example .env           # add OPENROUTER_API_KEY (AI_MOCK=1 works without a key)
+cp env.example .env           # works as it is; an OpenRouter key is optional
 python -m app.accounts add you@example.com "Your Name" --admin   # prints a temporary password
 uvicorn app.main:app --reload
 # open http://127.0.0.1:8000 (or set SIGN_IN=0 in .env to work without accounts on your own computer)
 pytest
 ```
 
-Requires LibreOffice (`soffice`) on `PATH` for page counts and "does it open" checks (set `CHECK_PAGES=0`
-to run without it).
+Requires LibreOffice (`soffice`), or Microsoft Word on Windows, to make the pages: for the page counts, the "does it
+open" check and the pictures. Set `CHECK_PAGES=0` to run without it; then no pages are shown.
+
+## Three ways to run it
+
+The app is made of independent parts (see "The parts" in [docs/DESIGN.md](docs/DESIGN.md)), so all three use the same
+code and the same pages:
+
+| | Start | For |
+|---|---|---|
+| Website | `uvicorn app.main:app`, or `deploy/` for a real server | Many people, with accounts: [docs/SERVER.md](docs/SERVER.md) |
+| Container | `docker build`, `docker run` | The same in one container: see "Run in a container" |
+| Program | `python -m app.desktop`, or `Document Formatter.exe` | One person, no accounts: [docs/WINDOWS.md](docs/WINDOWS.md) |
 
 Two groups of tests are skipped by default, so a plain `pytest` is fast:
 
@@ -51,8 +66,8 @@ Client files (`*.docx`) are not in git. With the two samples in the project root
 `skin/template.docx`, the tests use those. Without them, or with `MADE_FILES=1`, they use made-up files of the same
 structure (`tests/made_files.py`).
 
-GitHub runs all of these tests on every pull request, builds the server image and converts a packet in it
-(`.github/workflows/tests.yml`). It always uses the made-up files, so run the tests on your own computer too before
+GitHub runs all of these tests on every pull request, builds the server image and the Windows program, and converts a
+packet in each (`.github/workflows/tests.yml`). It always uses the made-up files, so run the tests on your own computer too before
 a release.
 
 ## Accounts
@@ -68,16 +83,27 @@ a release.
   together, and one email 100 from everywhere. The addresses are forgotten within about an hour.
 - Behind an HTTPS proxy, the app must be told which proxy to believe (`FORWARDED_ALLOW_IPS`), as `deploy/` does.
   Otherwise everyone seems to come from one address, and the ten tries count for all lines together.
-- **My packets** keeps names and dates for 90 days (`HISTORY_DAYS`), longer than the files.
+- **Your documents** keeps names and dates for 90 days (`HISTORY_DAYS`), longer than the files. Its owner can delete a
+  document there at any time, files and line. The name with its last week stays for the week suggestion, and the
+  name stays in the backups until they are replaced.
 - Accounts, sessions and history are in `var/app.db` (SQLite).
+
+## What is printed in the header and footer
+
+The upload asks for nothing but the file. The level and week come from the file name if it says them, such as
+`#Week12_LevelC_ELA.docx`. Otherwise the level is the one of the person's last packet (at first K), the subject is ELA,
+and the week is 1, or one more than the last time for a file with the same name. All three, and the watermark, can be
+changed on the finished document, which converts it again.
+
+The logo on the app's own pages comes from the template too (`app/brand.py`).
 
 ## Many packets at once
 
-Choose or drop several files, up to 30 (`MAX_BATCH`). They share one level, subject and watermark, and each has its
-own week. One bad file does not stop the others, and everything that is ready downloads as one zip.
+Choose or drop several files, up to 30 (`MAX_BATCH`). One bad file does not stop the others, and everything that is
+ready downloads as one zip.
 
 A new layout is planned and reviewed once: the first packet with it says **Needs review**, and the others wait. When
-its layout is saved, they convert by themselves.
+it is approved, they convert by themselves.
 
 ## Showing it to a client
 
@@ -115,27 +141,51 @@ person can say whether it looks right.
 - Keep the folder outside this project. The report and the results hold client text.
 - Put the level and week in the file or folder name, such as `Level B/Week 3 prefixes.docx`.
 - Finished versions made by hand go in a subfolder called `finished`, under the same file name, to compare page counts.
-- New layouts are planned by the AI set in `.env`. With `AI_MOCK=0` each new layout is a paid request.
+- New layouts are planned by the app's own rules, without an AI and without cost.
 
 ## Layout
 
 ```
 app/
-  main.py            FastAPI app and routes
+  config.py          Settings (env vars, limits, floors)
+  files.py           Replacing and deleting files that are open, which Windows refuses for a moment
+
+                     Start
+  main.py            The website: FastAPI app and routes
+  desktop.py         The program for one computer: the same server and pages in a window of their own
+
+                     Server
   security.py        The check before every request: signed in, size limit, response headers
-  worker.py          The line of packets being worked on; puts them back after a crash or restart
-  batches.py         Packets uploaded together: which one is reviewed for a new layout
-  accounts.py        People, passwords, sessions; also the command that adds the first admin
-  account_routes.py  Sign-in, own password, "My packets" and the admin page
-  packets.py         Lists of packets: history and batches
-  db.py              SQLite file for accounts, sessions and history
-  audit.py           The record of who approved, rejected or switched a layout, and when
-  backup.py          The daily backup, and putting one back
+  account_routes.py  Sign-in, own password, "Your documents" and the Manage page
+  report_page.py     The validation report to download
   logs.py            Keeps text of packets out of the log: errors without their message
   health.py          What /healthz checks, so that a monitoring service can raise the alarm
-  config.py          Settings (env vars, limits, floors)
-  jobs.py            Per-job working directory and state (job.json)
+  static/            The screens: plain HTML/JS
+
+                     Work
   pipeline.py        Runs one upload: validate, fingerprint, rulebook, transform, validate output
+  worker.py          The line of packets being worked on; puts them back after a crash or restart
+  pages.py           The pages of a packet, before and after: counts and pictures
+  packets.py         Lists of packets: history and batches, with their state
+  header.py          Level, subject and week for an upload that does not say them
+
+                     Storage
+  db.py              SQLite file for accounts, sessions and history
+  jobs.py            Per-job working directory and state (job.json)
+  history.py         Whose each packet is, its name and header; outlives the files
+  batches.py         Packets uploaded together: which one is reviewed for a new layout
+  accounts.py        People, passwords, sessions; also the command that adds the first admin
+  rulebook_store.py  JSON file store, versions, draft/approved status
+  layout_names.py    Names given to saved layouts
+  audit.py           The record of who approved, rejected or switched a layout, and when
+  json_store.py      Small JSON files for suggestions: weeks.py and subjects.py
+  backup.py          The daily backup, and putting one back
+
+                     Page maker
+  page_maker/        A Word file to PDF with Word or LibreOffice, and pictures of its pages
+
+                     Engine
+  brand.py           The client's logo and watermark, from the template, for the app's own pages
   edits.py           The three content edits as text rules (shared by transform and validate_out)
   docx_parts.py      Open a .docx package safely, expose parts (shared by validators)
   validate_in.py     Input validation (zip, XML, encryption, macros, size)
@@ -148,13 +198,12 @@ app/
   relationships.py   The list beside a part that says where its links, pictures and notes are
   fingerprint.py     Structure fingerprint: ordered block roles, no text
   rulebook_schema.py Closed JSON schema and hard floors
-  rulebook_store.py  JSON file store, versions, draft/approved status
-  ai_client.py       OpenRouter client, metadata-only payloads
-  preview.py         Placeholder (structure-only) preview
-  report_page.py     The validation report to download
+  roles.py           What each line is: heading, directions, question, ...
+  planner.py         Plans new layouts, and the usual changes, without an AI
+  ai_client.py       OpenRouter client for changes a user asks for, metadata-only payloads
+  describe.py        A layout, and what a change made different, in words
   transform.py       Apply rulebook onto the New skin, write the output docx
-  validate_out.py    Output validation (valid docx, content rules, LibreOffice, pages)
-  static/            Plain HTML/JS UI
+  validate_out.py    Output validation (valid docx, content rules)
 rulebooks/           Saved rulebooks (JSON)
 skin/                template.docx = the New file used as the template package
 tests/               pytest

@@ -7,18 +7,10 @@ import pytest
 from builders import doc, p, png, tbl
 from lxml import etree
 
+from app import page_maker, pages
 from app.docx_parts import NS, W_NS, read_parts, write_package
 from app.transform import FormValues, transform
-from app.validate_out import (
-    OutputError,
-    check_header_footer,
-    check_package,
-    check_structure,
-    convert_to_pdf,
-    count_pdf_pages,
-    missing_old_text,
-    validate_output,
-)
+from app.validate_out import check_header_footer, check_package, check_structure, missing_old_text, validate_output
 
 W = "{%s}" % W_NS
 FORM = {"level": "B", "subject": "ELA", "week": 7}
@@ -200,9 +192,9 @@ def test_real_output_keeps_all_tables(old_sample, real_output):
 
 # ---- the whole report (no LibreOffice) ---------------------------------------------------------
 
-def test_real_output_passes_validation(old_sample, real_output, committed_rulebook, tmp_path):
+def test_real_output_passes_validation(old_sample, real_output, committed_rulebook):
     out, result = real_output
-    r = validate_output(old_sample, out, result.applied_edits, committed_rulebook, FORM, tmp_path, with_pages=False)
+    r = validate_output(old_sample, out, result.applied_edits, committed_rulebook, FORM)
     assert r.ok, r.errors
     assert r.missing_text == []
 
@@ -219,15 +211,14 @@ def test_deleting_one_paragraph_fails_the_report_and_names_it(old_sample, real_o
         return etree.tostring(root)
 
     bad = rewrite(out, tmp_path / "bad.docx", "word/document.xml", delete_heading)
-    r = validate_output(old_sample, bad, result.applied_edits, committed_rulebook, FORM, tmp_path, with_pages=False)
+    r = validate_output(old_sample, bad, result.applied_edits, committed_rulebook, FORM)
     assert not r.ok
     assert any(t.startswith("Which Sentence") for t in r.missing_text)
 
 
-def test_wrong_form_value_fails_the_report(old_sample, real_output, committed_rulebook, tmp_path):
+def test_wrong_form_value_fails_the_report(old_sample, real_output, committed_rulebook):
     out, result = real_output
-    r = validate_output(old_sample, out, result.applied_edits, committed_rulebook,
-                        {**FORM, "level": "K"}, tmp_path, with_pages=False)
+    r = validate_output(old_sample, out, result.applied_edits, committed_rulebook, {**FORM, "level": "K"})
     assert not r.ok
 
 
@@ -239,9 +230,9 @@ needs_lo = pytest.mark.skipif(shutil.which("soffice") is None, reason="LibreOffi
 @pytest.mark.libreoffice
 @needs_lo
 def test_pdf_conversion_and_page_count(real_output, tmp_path):
-    pdf = convert_to_pdf(real_output[0], tmp_path, timeout_s=120)  # with its memory limit
+    pdf = page_maker.to_pdf(real_output[0], tmp_path, timeout_s=120)  # with its memory limit
     assert pdf.exists() and pdf.suffix == ".pdf"
-    assert count_pdf_pages(pdf) >= 1
+    assert page_maker.count(pdf) >= 1
 
 
 @pytest.mark.libreoffice
@@ -250,8 +241,6 @@ def test_links_inside_an_upload_are_not_opened(make_docx, tmp_path, monkeypatch)
     """A linked picture must not make the server fetch an address, which could be inside our own network."""
     import http.server
     import threading
-
-    from app import validate_out
 
     asked = []
 
@@ -279,10 +268,10 @@ def test_links_inside_an_upload_are_not_opened(make_docx, tmp_path, monkeypatch)
             f'Target="{url}/linked.png" TargetMode="External"/></Relationships>')
     docx = make_docx(parts={"word/document.xml": body, "word/_rels/document.xml.rels": rels})
     try:
-        convert_to_pdf(docx, tmp_path / "safe", timeout_s=120)
+        page_maker.to_pdf(docx, tmp_path / "safe", timeout_s=120)
         assert asked == []
-        monkeypatch.setattr(validate_out, "LO_SETTINGS", '<oor:items xmlns:oor="http://openoffice.org/2001/registry"/>')
-        convert_to_pdf(docx, tmp_path / "unsafe", timeout_s=120)
+        monkeypatch.setattr(page_maker.libreoffice, "PROFILE", '<oor:items xmlns:oor="http://openoffice.org/2001/registry"/>')
+        page_maker.to_pdf(docx, tmp_path / "unsafe", timeout_s=120)
         if not asked:
             pytest.skip("this LibreOffice does not open the links even without our settings, so nothing is proven")
     finally:
@@ -293,7 +282,8 @@ def test_links_inside_an_upload_are_not_opened(make_docx, tmp_path, monkeypatch)
 @needs_lo
 def test_page_saving_is_reported(old_sample, real_output, committed_rulebook, tmp_path):
     out, result = real_output
-    r = validate_output(old_sample, out, result.applied_edits, committed_rulebook, FORM, tmp_path)
+    r = validate_output(old_sample, out, result.applied_edits, committed_rulebook, FORM)
+    pages.add_to(r, old_sample, out, tmp_path)
     assert r.ok, r.errors
     assert 10 <= r.old_pages <= 18          # the client's Old file is 14 pages in Word
     assert r.new_pages < r.old_pages
@@ -303,18 +293,19 @@ def test_page_saving_is_reported(old_sample, real_output, committed_rulebook, tm
 
 @pytest.mark.libreoffice
 @needs_lo
-def test_saving_below_target_is_a_warning_not_a_failure(old_sample, real_output, committed_rulebook, tmp_path, monkeypatch):
+def test_saving_below_our_target_is_not_told_to_the_user(old_sample, real_output, committed_rulebook, tmp_path, monkeypatch):
     from app.config import settings
 
     monkeypatch.setattr(settings, "page_reduction_target", 0.95)
     out, result = real_output
-    r = validate_output(old_sample, out, result.applied_edits, committed_rulebook, FORM, tmp_path)
-    assert r.ok
-    assert any("fewer pages" in w for w in r.warnings)
+    r = validate_output(old_sample, out, result.applied_edits, committed_rulebook, FORM)
+    pages.add_to(r, old_sample, out, tmp_path)
+    assert r.ok and r.new_pages < r.old_pages
+    assert r.warnings == [] and r.adjusted == []
 
 
 @pytest.mark.libreoffice
 @needs_lo
 def test_conversion_timeout_is_reported(real_output, tmp_path):
-    with pytest.raises(OutputError, match="timed out"):
-        convert_to_pdf(real_output[0], tmp_path, timeout_s=0)
+    with pytest.raises(page_maker.PageError, match="timed out"):
+        page_maker.to_pdf(real_output[0], tmp_path, timeout_s=0)

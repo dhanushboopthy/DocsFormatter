@@ -42,29 +42,29 @@ def files(job):
 
 # ---- rejecting --------------------------------------------------------------------------------------------
 
-def test_a_plan_can_be_rejected_and_planned_again():
+def test_a_new_layout_can_be_rejected_and_planned_again():
     dana = person()
     job = act(dana, upload(dana), "reject")
-    assert job["state"] == "REJECTED" and job["rulebook"] is None and job["preview"] is None and job["chat"] == []
+    assert job["state"] == "REJECTED" and job["rulebook"] is None and job["to_review"] is False and job["chat"] == []
     assert "was not saved" in job["messages"][0]
     again = act(dana, job, "retry")
-    assert again["state"] == "PREVIEW_PENDING" and again["messages"] == []
+    assert again["to_review"] is True and again["messages"] == []
 
 
 def test_a_rejected_result_is_deleted_and_its_layout_is_not_used():
     dana = person()
-    job = act(dana, upload(dana), "preview/approve")
+    job = upload(dana)
     assert job["state"] == "OUTPUT_VALIDATED"
     link = job["downloads"]["docx"]
     job = act(dana, job, "reject")
     assert job["state"] == "REJECTED" and not any(job["downloads"].values()) and job["report"] is None
     assert dana.get(link).status_code == 409
     assert files(job) == ["input.docx", "job.json"]  # the upload stays, so that it can be tried again
-    assert upload(dana)["state"] == "PREVIEW_PENDING"  # still a new layout
+    assert upload(dana)["to_review"] is True  # still a new layout
 
 
 @pytest.mark.parametrize("path, steps", [
-    ("known", []), ("new", ["preview/approve", "output/approve"]), ("new", ["reject"]),
+    ("known", []), ("new", ["output/approve"]), ("new", ["reject"]),
 ])
 def test_only_a_layout_that_waits_for_an_answer_can_be_rejected(path, steps, old_sample):
     dana = person()
@@ -91,7 +91,7 @@ def test_a_packet_that_is_being_worked_on_cannot_be_rejected(monkeypatch):
 
 def test_saving_and_rejecting_at_the_same_moment_does_only_one(monkeypatch):
     dana = person()
-    job = act(dana, upload(dana), "preview/approve")
+    job = upload(dana)
     slow = pipeline.promote
 
     def promote(*args):
@@ -123,8 +123,8 @@ def test_packets_that_waited_can_be_tried_again():
     assert [(r["status"], r["can_retry"]) for r in rows] == [("Rejected", True), ("Not finished", True)]
     assert "no longer being reviewed" in rows[1]["problem"]
     second = act(dana, second, "retry")
-    assert second["state"] == "PREVIEW_PENDING"
-    act(dana, act(dana, second, "preview/approve"), "output/approve")
+    assert second["to_review"] is True
+    act(dana, second, "output/approve")
     assert act(dana, first, "retry")["state"] == "OUTPUT_VALIDATED"  # the layout is saved now
 
 
@@ -139,14 +139,13 @@ def test_the_list_of_packets_says_rejected():
 def test_the_record_says_who_did_what_and_when():
     boss, dana = person("boss@example.com", "Boss", is_admin=True), person()
     start = time.time()
-    rejected = act(dana, act(dana, upload(dana), "preview/approve"), "reject")
-    act(dana, rejected, "retry")
-    act(dana, act(dana, rejected, "preview/approve"), "output/approve")
+    rejected = act(dana, upload(dana), "reject")
+    act(dana, act(dana, rejected, "retry"), "output/approve")
     layout = next(x["id"] for x in layouts(settings.rulebooks_dir) if x["id"].startswith("layout_"))
     for on in (False, True):
         assert boss.post(f"/api/admin/layouts/{layout}", json={"on": on}).status_code == 200
     assert history(boss) == [
-        ("switched on", "Boss", layout, 2), ("switched off", "Boss", layout, 2), ("approved", "Dana", layout, 2), ("rejected", "Dana", layout, 1)]
+        ("switched on", "Boss", layout, 1), ("switched off", "Boss", layout, 1), ("approved", "Dana", layout, 1), ("rejected", "Dana", layout, 1)]
     assert all(start <= e["at"] <= time.time() for e in audit.recent())
 
     listed = {x["id"]: x["approved"] for x in boss.get("/api/admin/layouts").json()}
@@ -175,7 +174,7 @@ def test_the_record_holds_no_names_of_files_and_no_text():
 
 def test_a_layout_that_could_not_be_saved_is_not_recorded_as_approved(monkeypatch):
     dana = person()
-    job = act(dana, upload(dana), "preview/approve")
+    job = upload(dana)
     monkeypatch.setattr(pipeline, "promote", lambda *a: (_ for _ in ()).throw(OSError("disk full")))
     with pytest.raises(OSError):
         pipeline.approve_output(load_job(settings.jobs_dir, job["id"]))
@@ -183,11 +182,11 @@ def test_a_layout_that_could_not_be_saved_is_not_recorded_as_approved(monkeypatc
 
 
 def test_the_record_is_kept_longer_than_the_packets():
-    from app import packets
+    from app import history
 
     dana = person()
     act(dana, upload(dana), "reject")
-    packets.purge(-1)
+    history.purge(-1)
     assert dana.get("/api/packets").json() == [] and len(audit.recent()) == 1
 
 

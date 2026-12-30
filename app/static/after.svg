@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 170 220">
+  <!-- The same worksheet in a house style. See before.svg. -->
+  <path fill="#fff" d="M0 0h170v220H0z"/>
+  <path fill="#17233b" d="M20 14h20v3H20zm116 0h14v3h-14zM20 30h84v7H20z"/>
+  <path fill="#0b5cd5" d="M20 21h130v1H20zm0 40h36v4.500H20zm0 56h44v4.500H20zm0 47h52v4.500H20z"/>
+  <path fill="#f07020" d="m80 11 5 4v5h-5z"/><path fill="#009040" d="m90 20-5-4v-5h5z"/>
+  <path fill="#c3cad6" d="M20 44h130v2.500H20zm0 7h104v2.500H20zm0 75h70v2.500H20zm0 9h56v2.500H20zm0 7h50v2.500H20zm0 7h56v2.500H20zm0 7h46v2.500H20zm70-21h56v2.500H90zm0 7h50v2.500H90zm0 7h56v2.500H90zm0 7h46v2.500H90zm-70 17h90v2.500H20z"/>
+  <path fill="none" stroke="#8e98aa" stroke-width=".8" d="M20 71h130v36H20zm0 9h130M20 89h130M20 98h130M63 71v36m44-36v36M20 188h130M20 198h130M20 208h130"/>
+</svg>

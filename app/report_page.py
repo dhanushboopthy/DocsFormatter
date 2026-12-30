@@ -56,7 +56,7 @@ def _table(css: str, head: tuple[str, ...], rows: list[str]) -> str:
 def _facts(job: Job) -> str:
     form, report = job.form, job.report
     facts = [
-        ("Packet", job.file_name or "Packet"),
+        ("Document", job.file_name or "Document"),
         ("Level", form["level"]), ("Subject", form["subject"]), ("Week", form["week"]),
         ("Watermark", WATERMARKS.get(form.get("watermark", "default"), "")),
     ]
@@ -99,13 +99,13 @@ def _changes(report: dict) -> str:
 def render(job: Job) -> str:
     report = job.report
     result = ('<p class="result ok">All checks passed.</p>' if report["ok"] else
-              '<p class="result bad">This packet did not pass the checks, so there is no Word file to download. '
+              '<p class="result bad">This document did not pass the checks, so there is no Word file to download. '
               "The original is not changed.</p>")
     problems = [] if report.get("checks") else report.get("errors", [])  # else they are in the list of checks
     return "".join([
         _HEAD, "<h1>Validation report</h1>", result, _facts(job), _checks(report), _list("Problems", problems),
         _list("Text that is missing", report.get("missing_text", [])),
-        _list("Please look at", report.get("warnings", [])), _changes(report),
+        _list("Please look at", report.get("warnings", [])), _list("Adjusted to fit", report.get("adjusted", [])), _changes(report),
         '<p class="hint" style="margin-top:28px">The checks compare the converted file with the original. They do not '
-        "judge how a page looks: please look through the packet once before you hand it out.</p></body></html>\n",
+        "judge how a page looks: please look through the document once before you hand it out.</p></body></html>\n",
     ])

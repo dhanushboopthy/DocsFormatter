@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import shutil
 import time
@@ -19,6 +18,8 @@ import uuid
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+
+from app import files
 
 log = logging.getLogger(__name__)
 _ID = re.compile(r"^[0-9a-f]{32}$")
@@ -30,7 +31,7 @@ class State(str, Enum):
     FINGERPRINTED = "FINGERPRINTED"
     LAYOUT_WAITING = "LAYOUT_WAITING"  # another packet of the batch has the same new layout (app/batches.py)
     RULEBOOK_DRAFTING = "RULEBOOK_DRAFTING"
-    PREVIEW_PENDING = "PREVIEW_PENDING"
+    PREVIEW_PENDING = "PREVIEW_PENDING"  # this and the next: only in jobs of an earlier version of the app
     PREVIEW_APPROVED = "PREVIEW_APPROVED"
     TRANSFORMED = "TRANSFORMED"
     OUTPUT_VALIDATED = "OUTPUT_VALIDATED"
@@ -50,7 +51,7 @@ class Job:
     rulebook_version: int | None = None
     report: dict = field(default_factory=dict)  # the output validation result, for the API
     input_file: str | None = None               # name of the saved upload inside the job directory
-    draft: dict | None = None                   # the AI draft while it is only being previewed (not stored yet)
+    draft: dict | None = None                   # a new layout until it is approved (not stored before that)
     rulebook_status: str | None = None          # "draft" until the user approves the real output, or rejects it
     chat: list[dict] = field(default_factory=list)  # [{"from": "user" | "system", "text": ...}]
     file_name: str | None = None                # the uploaded file's own name, for the week suggestion
@@ -99,7 +100,7 @@ def save_job(job: Job) -> None:
     # Replaced in one step, as other requests may read or save the same job meanwhile.
     tmp = job.dir / f"job.json.{uuid.uuid4().hex}.tmp"
     tmp.write_text(json.dumps(data, indent=2) + "\n")
-    os.replace(tmp, job.dir / "job.json")
+    files.replace(tmp, job.dir / "job.json")
 
 
 def load_job(jobs_dir: Path, job_id: str) -> Job:
@@ -110,7 +111,7 @@ def load_job(jobs_dir: Path, job_id: str) -> Job:
     path = job_dir / "job.json"
     if not path.exists():
         raise FileNotFoundError(f"job {job_id} not found")
-    data = json.loads(path.read_text())
+    data = json.loads(files.read_text(path))
     return Job(
         id=data["id"], dir=job_dir, state=State(data["state"]), form=data["form"],
         messages=data["messages"], rulebook_id=data["rulebook_id"],

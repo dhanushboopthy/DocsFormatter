@@ -68,10 +68,7 @@ def convert(tmp_path, skin_path, monkeypatch):
         job.form = {"level": "D", "subject": "ELA", "week": 1, "watermark": "default"}
         source = job.dir / "input.docx"
         shutil.copy(path, source)
-        pipeline.run(job, source)
-        if job.state is State.PREVIEW_PENDING:
-            pipeline.approve_preview(job)
-        return job
+        return pipeline.run(job, source)
     return _convert
 
 

@@ -46,7 +46,7 @@ Revisions are new files. Nothing is overwritten.
 | `rulebook_id` | `[a-z0-9_]+`, stable across versions |
 | `version` | Integer, starts at 1 |
 | `status` | `draft` or `approved` (D4). The value in the file is the status when it was saved; a sidecar `<id>.v<N>.status.json` overrides it after promotion (the file itself is never edited) |
-| `created_by` | `hand`, `ai`, or `ai+chat` |
+| `created_by` | `hand`; `app` (planned by the app's rules); `app+chat` or `ai+chat` (changed as a user asked, without or with the AI); `ai` in older files |
 | `fingerprint` | Hash and role sequence (see DESIGN section 6) |
 | `skin` | Path inside the repo, `skin/...` (the path check is cut for the POC; the transform uses `SKIN_PATH`) |
 | `header_footer` | Where the Level, Subject and Week values come from; only `form.*` is allowed |
@@ -69,7 +69,7 @@ rulebook the others are skipped, and the result carries a warning.
 | `keep_with_next` | none | Keep heading with following block |
 | `page_break_before` | none | Start block on a new page |
 | `move_to_table` | `columns`, `border` | Place consecutive blocks in a table grid |
-| `side_by_side` | `columns` | Flow short items in columns |
+| `side_by_side` | `columns`, `fit` | Flow short items in columns. With `fit: true` each group gets what suits its length: one column for long questions, one more than `columns` for a list of single words |
 | `renumber` | `scheme` (`1)`, `a)`, `i)`) | Re-letter items (allowed edit) |
 | `drop_label` | `label_role` | Remove a leading label such as `Directions:` (allowed edit) |
 | `collapse_repeated_blanks` | `from`, `to` | Reduce repeated write-in blanks (allowed edit) |
@@ -115,9 +115,9 @@ Rules bind to roles, not to positions or counts.
 
 ## 7. Versioning and status
 
-- AI drafts start as `draft`, `created_by: "ai"`, `rulebook_id: layout_<first 8 chars of the hash>`. The
-  draft lives only in the job until the user approves the preview; then it is saved as the next free
-  version number of that id.
-- Each chat revision creates version N+1, `created_by: "ai+chat"`.
-- User approval of the **real output** (D4) promotes that version through the sidecar status file.
+- New plans start as `draft`, `created_by: "app"`, `rulebook_id: layout_<first 8 chars of the hash>`. The
+  draft lives only in the job until the user approves the real pages (D4); then it is saved as the next free
+  version number of that id, and approved through the sidecar status file.
+- Each change the user asks for makes a new draft, `created_by: "app+chat"`, or `"ai+chat"` when the AI made it. Only the
+  one that is approved is saved.
 - The store only returns `approved` rulebooks for automatic lookups, newest version first.

@@ -88,7 +88,7 @@ def test_pictures_are_the_same_in_the_result(body, expected, pictures):
     job, source, _ = pictures(body)
     assert shown(job.result_file("docx")) == expected
     assert signature(source) == signature(job.result_file("docx")) != []
-    assert not job.report["warnings"]
+    assert not job.report["warnings"] and not job.report["adjusted"]
 
 
 def test_one_picture_used_twice_is_stored_once_and_the_templates_own_stay(pictures, skin_parts):
@@ -156,7 +156,7 @@ def test_a_picture_wider_than_the_page_is_made_to_fit(make, pictures):
     (width, height), small = sizes(body)
     assert width == pytest.approx(text_width(body), abs=0.02) and height == pytest.approx(width / 2, abs=0.02)
     assert small == (1.5, 1.0)
-    assert any("1 picture was larger than the page" in w for w in job.report["warnings"])
+    assert any("1 picture was larger than the page" in w for w in job.report["adjusted"]) and not job.report["warnings"]
 
 
 def test_a_picture_taller_than_the_page_is_made_to_fit(pictures):
@@ -170,7 +170,7 @@ def test_an_old_style_picture_is_made_to_fit(pictures):
     style = body.find(".//v:shape", X).get("style")
     width, height = (float(x.split(":")[1].removesuffix("pt")) for x in style.split(";"))
     assert width == pytest.approx(text_width(body) * 72, abs=1) and height == pytest.approx(width / 2, abs=1)
-    assert job.report["warnings"]
+    assert job.report["adjusted"]
 
 
 def test_pictures_side_by_side_fit_their_column(packet, committed_rulebook, skin_parts):  # noqa: F811
@@ -201,7 +201,7 @@ def test_a_picture_fixed_to_its_page_moves_to_its_paragraph(pictures):
     place = body.find(".//wp:positionV", X)
     assert place.get("relativeFrom") == "paragraph" and [(etree.QName(e).localname, e.text) for e in place] == [("posOffset", "0")]
     assert body.find(".//wp:wrapSquare", X).get("wrapText") == "left"
-    assert any("1 picture was fixed to a place on the page" in w for w in job.report["warnings"])
+    assert any("1 picture was fixed to a place on the page" in w for w in job.report["adjusted"])
 
 
 def test_a_floating_picture_stays_inside_the_text(pictures):
@@ -243,11 +243,11 @@ def test_a_numbered_line_with_a_picture_is_still_a_numbered_line(packet):  # noq
 @pytest.mark.libreoffice
 @pytest.mark.skipif(shutil.which("pdfimages") is None, reason="pdfimages is not installed")
 def test_libreoffice_shows_the_pictures(pictures, tmp_path):
-    from app.validate_out import convert_to_pdf
+    from app.page_maker import to_pdf
 
     photo = png(40, 20, (10, 200, 30, 255))
     job, _, _ = pictures(p(inline("rId8", w=14, h=7)) + p(t("Beside ") + floating()), RELS, {**PARTS, "word/media/red.png": photo})
-    pdf = convert_to_pdf(job.result_file("docx"), tmp_path / "pdf", 120)
+    pdf = to_pdf(job.result_file("docx"), tmp_path / "pdf", 120)
     listed = subprocess.run(["pdfimages", "-list", str(pdf)], capture_output=True, text=True, check=True).stdout
     found = {tuple(line.split()[3:5]) for line in listed.splitlines()[2:]}
     assert {("40", "20"), ("4", "2")} <= found

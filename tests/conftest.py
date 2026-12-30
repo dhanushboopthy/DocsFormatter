@@ -120,6 +120,32 @@ def skin_parts(skin_path) -> dict[str, bytes]:
     return read_parts(skin_path)
 
 
+@pytest.fixture
+def paged(monkeypatch):
+    """Page checks are on, with a stand-in for LibreOffice: 3 pages before, 2 after. `paged.runs` lists what it
+    was asked to convert."""
+    from types import SimpleNamespace
+
+    from builders import pdf
+
+    from app import page_maker
+    from app.config import settings
+
+    state = SimpleNamespace(runs=[], before=3, after=2)
+
+    def convert(docx, out_dir, timeout_s):
+        side = "before" if out_dir.name == "old" else "after"
+        state.runs.append(side)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        made = out_dir / f"{docx.stem}.pdf"
+        made.write_bytes(pdf(*(f"{side} {n + 1}" for n in range(getattr(state, side)))))
+        return made
+
+    monkeypatch.setattr(settings, "check_pages", True)
+    monkeypatch.setattr(page_maker, "to_pdf", convert)
+    return state
+
+
 # ---- browser tests: the real app on a free port, one browser, a page -------------------------------
 
 @pytest.fixture

@@ -282,21 +282,6 @@ def test_a_crash_is_explained_without_internals(client, old_sample, monkeypatch)
     assert "Something went wrong" in body["messages"][0] and "private" not in str(body)
 
 
-def test_a_failed_libreoffice_run_does_not_pass_with_the_previous_pdf(tmp_path, monkeypatch):
-    from app.validate_out import OutputError, convert_to_pdf
-
-    bin_dir, out = tmp_path / "bin", tmp_path / "out"
-    bin_dir.mkdir()
-    out.mkdir()
-    (out / "output.pdf").write_bytes(b"%PDF-1.4 previous version")
-    fake = bin_dir / "soffice"
-    fake.write_text("#!/bin/sh\nexit 1\n")
-    fake.chmod(0o755)
-    monkeypatch.setenv("PATH", str(bin_dir), prepend=os.pathsep)
-    with pytest.raises(OutputError):
-        convert_to_pdf(tmp_path / "output.docx", out, timeout_s=10)
-
-
 def test_health_reports_a_missing_skin(client, tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "skin_path", tmp_path / "none.docx")
     r = client.get("/healthz")
