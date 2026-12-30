@@ -98,18 +98,22 @@ def restore(source: Path) -> Path:
     _var().mkdir(parents=True, exist_ok=True)
     # Readable only for the app, and never an earlier folder, also not when restoring twice in a row.
     aside = Path(tempfile.mkdtemp(prefix=time.strftime("before-restore-%Y-%m-%d-%H%M%S-", time.gmtime()), dir=_var()))
-    (aside / "rulebooks").mkdir()
-    for f in [*_var().glob("app.db*"), *_var().glob("*.json")]:
-        shutil.move(f, aside)
-    settings.rulebooks_dir.mkdir(parents=True, exist_ok=True)
-    # Every file, as those that are not .json say which layouts are off and which version is used. One by one,
-    # as the folder itself can be a mounted disk.
-    for f in [f for f in settings.rulebooks_dir.iterdir() if f.is_file()]:
-        shutil.move(f, aside / "rulebooks")
-    for f in [source / "app.db", *source.glob("*.json")]:
-        shutil.copy2(f, _var())
-    for f in [f for f in (source / "rulebooks").iterdir() if f.is_file()]:
-        shutil.copy2(f, settings.rulebooks_dir)
+    try:
+        (aside / "rulebooks").mkdir()
+        for f in [*_var().glob("app.db*"), *_var().glob("*.json")]:
+            shutil.move(f, aside)
+        settings.rulebooks_dir.mkdir(parents=True, exist_ok=True)
+        # Every file, as those that are not .json say which layouts are off and which version is used. One by one,
+        # as the folder itself can be a mounted disk.
+        for f in [f for f in settings.rulebooks_dir.iterdir() if f.is_file()]:
+            shutil.move(f, aside / "rulebooks")
+        for f in [source / "app.db", *source.glob("*.json")]:
+            shutil.copy2(f, _var())
+        for f in [f for f in (source / "rulebooks").iterdir() if f.is_file()]:
+            shutil.copy2(f, settings.rulebooks_dir)
+    except OSError as e:
+        raise ValueError(f"Putting the backup back stopped halfway: {e.strerror or e}. Do not start the app yet. Solve this "
+                         f"and run the same command again. What was there before is kept in {aside}.") from e
     return aside
 
 

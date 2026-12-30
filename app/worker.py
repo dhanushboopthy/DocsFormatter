@@ -58,9 +58,11 @@ def start() -> None:
 
 
 def stop() -> None:
-    """Called when the server stops. What is still waiting is put back at the next start."""
+    """Called when the server stops. What is still waiting is put back at the next start. What is being worked on is
+    finished first: Python starts no new threads once the program is ending, so it would fail halfway and be saved as
+    a document that cannot be formatted. If there is no time for that, the next start puts it back too."""
     if _pool:
-        _pool.shutdown(wait=False, cancel_futures=True)
+        _pool.shutdown(wait=True, cancel_futures=True)
 
 
 def status(job_id: str) -> str | None:

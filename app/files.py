@@ -34,5 +34,16 @@ def read_text(path: Path) -> str:
     return patiently(path.read_text)
 
 
+def write_text(path: Path, text: str) -> None:
+    """All of it or nothing, also when the disk is full or the program is ended meanwhile."""
+    part = path.with_name(path.name + ".tmp")
+    try:
+        part.write_text(text)
+        replace(part, path)
+    except OSError:
+        part.unlink(missing_ok=True)
+        raise
+
+
 def delete(path: Path) -> None:
     patiently(lambda: path.unlink(missing_ok=True))

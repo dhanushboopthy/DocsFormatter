@@ -17,7 +17,7 @@ from pathlib import Path
 from lxml import etree
 
 from app import links, notes, pictures, tables
-from app.docx_parts import NS, R_NS, W_NS, DocxError, open_package
+from app.docx_parts import NS, R_NS, W_NS, DocxError, open_package, own_text
 from app.edits import DEFAULT_COLLAPSE, apply_edits
 from app.numbering import signature
 from app.relationships import DOCUMENT, read
@@ -50,13 +50,13 @@ class OutputReport:
 
 
 def _paragraph_texts(docx: Path) -> list[str]:
-    """Text of every paragraph in the body, including those inside table cells."""
+    """Text of every paragraph in the body, including those inside table cells and text boxes."""
     pkg = open_package(docx)
     try:
         body = pkg.xml("word/document.xml").find("w:body", NS)
     finally:
         pkg.close()
-    return ["".join(t.text or "" for t in p.iter(W + "t")) for p in body.iter(W + "p")]
+    return ["".join(t.text or "" for t in own_text(p)) for p in body.iter(W + "p")]
 
 
 # ---- package integrity ------------------------------------------------------------------------
@@ -122,6 +122,27 @@ def _default_part(pkg, kind: str) -> str | None:
     return None
 
 
+def _level_and_subject(header: str, level: str, subject: str) -> list[str]:
+    """The subject is typed freely ("Level 2 Reading", "Level", "e"), so the header is right if there is one place
+    to take the subject out, after which the level is there once and the subject no more."""
+    def levels(text: str) -> list[str]:
+        return re.findall(r"Level\s+(\S+)", text)
+
+    def outside(text: str) -> int:
+        return re.sub(r"Level\s+\S+", "", text).count(subject)
+
+    for found in re.finditer(f"(?={re.escape(subject)})", header):
+        rest = header[:found.start()] + "\n\n" + header[found.start() + len(subject):]
+        if levels(rest) == [level] and outside(rest) == 0:
+            return []
+    errs = []
+    if levels(header) != [level]:
+        errs.append(f"the header should show 'Level {level}' exactly once (found {levels(header)})")
+    if outside(header) != 1 or not errs:
+        errs.append(f"the header should show '{subject}' exactly once")
+    return errs
+
+
 def check_header_footer(docx: Path, form: dict) -> list[str]:
     pkg = open_package(docx)
     errs: list[str] = []
@@ -138,13 +159,7 @@ def check_header_footer(docx: Path, form: dict) -> list[str]:
     def text(root) -> str:
         return "\n".join("".join(t.text or "" for t in p.iter(W + "t")) for p in root.iter(W + "p"))
 
-    levels = re.findall(r"Level\s+(\S+)", text(header))
-    if levels != [str(form["level"])]:
-        errs.append(f"the header should show 'Level {form['level']}' exactly once (found {levels})")
-    # The subject is typed freely ("Level", "B", "e"...), so count it outside the Level text.
-    label = str(form["subject"])
-    if re.sub(r"Level\s+\S+", "", text(header)).count(label) != 1:
-        errs.append(f"the header should show '{label}' exactly once")
+    errs += _level_and_subject(text(header), str(form["level"]), str(form["subject"]))
     weeks = re.findall(r"Week\s+(\d+)", text(footer))
     if weeks != [str(form["week"])]:
         errs.append(f"the footer should show 'Week {form['week']}' exactly once (found {weeks})")
@@ -171,7 +186,7 @@ def _count(docx: Path, tag: str) -> int:
 
 def check_structure(input_docx: Path, output_docx: Path) -> list[str]:
     errs = []
-    for tag, label in (("tbl", "tables"), ("drawing", "images")):
+    for tag, label in (("tbl", "tables"), ("drawing", "images"), ("fldChar", "field marks")):
         old, new = _count(input_docx, tag), _count(output_docx, tag)
         if new < old:
             errs.append(f"the output has {new} {label} but the original has {old}")

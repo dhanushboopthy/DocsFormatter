@@ -114,8 +114,8 @@ jobs:
           made_files.make_template(Path('data/template.docx'))
           made_files.make_packet(Path('made') / made_files.PACKET_NAME)"
           "dist/Document Formatter/Document Formatter.exe" --no-window --port 8765 --folder data &
-          for i in $(seq 60); do curl -fs http://127.0.0.1:8765/healthz && break; sleep 1; done
-          python scripts/try_server.py http://127.0.0.1:8765 made/*Old.docx
+          for i in $(seq 60); do grep -qs key= data/address.txt && break; sleep 1; done
+          python scripts/try_server.py "$(cat data/address.txt)" made/*Old.docx
       - if: failure()
         run: cat data/log.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

@@ -61,7 +61,7 @@ class Pictures:
     def lost(self, root: etree._Element) -> int:
         """How many pictures cannot be carried over."""
         return sum(1 for el, here, elsewhere in named(root)
-                   if (el.get(here) or el.get(elsewhere)) and self.part(el.get(here)) is None and not _is_fallback(el))
+                   if (el.get(here) or el.get(elsewhere) or el.get("src")) and self.part(el.get(here)) is None and not _is_fallback(el))
 
     def read(self, part: str) -> bytes:
         return self._pkg.read(part)

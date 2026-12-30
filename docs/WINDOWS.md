@@ -40,6 +40,9 @@ Everything is in `%LOCALAPPDATA%\Document Formatter`:
 
 There is no backup, unless the computer has one.
 
+Other people who are signed in to the same computer cannot see the documents: only the window that the program opens gets
+in, with a key that is new at each start.
+
 ## Making it
 
 On Windows with Python 3.12 (a program for Windows can only be made on Windows):
@@ -54,5 +57,6 @@ the finished program with LibreOffice.
 
 ## Still to do if the client chooses this
 
-- Try it on a computer with Microsoft Word: GitHub has none, so this part has only been tested with a stand-in.
+- Try it on a computer with Microsoft Word: GitHub has none, so this part has only been tested with a stand-in. Also with
+  a Word that is installed but not activated: if that fails, `PAGE_MAKER=libreoffice` is the way round it.
 - An installer with an entry in the Start menu, an icon, a certificate, and a way to get new versions.

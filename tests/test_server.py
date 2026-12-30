@@ -131,6 +131,21 @@ def test_a_backup_can_be_put_back(filled):
     assert (kept / "rulebooks" / "layout_new.v1.json").exists() and (kept / "app.db").exists()  # nothing is thrown away
 
 
+def test_when_putting_back_stops_halfway_it_says_where_everything_is(filled, monkeypatch, capsys):
+    made = backup.make()
+    accounts.add("new@example.com", "New")
+
+    def full(*_args):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(backup.shutil, "copy2", full)
+    with pytest.raises(SystemExit) as end:
+        backup.main(["restore", str(made)])
+    [kept] = filled.glob("before-restore-*")
+    said = capsys.readouterr().err
+    assert end.value.code == 1 and str(kept) in said and "No space left on device" in said and (kept / "app.db").exists()
+
+
 def test_something_that_is_no_backup_is_not_put_back(filled, tmp_path):
     (tmp_path / "app.db").write_text("not a database")
     for folder in (tmp_path / "none", tmp_path):
@@ -159,8 +174,7 @@ def test_a_backup_that_fails_halfway_does_not_count(filled, monkeypatch):
     monkeypatch.setattr(backup.shutil, "copytree", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
     with pytest.raises(OSError):
         backup.daily()
-    monkeypatch.undo()
-    assert not [p for p in (Path(settings.jobs_dir).parent / "backups").glob("20*") if not p.name.endswith(".part")]
+    assert [p.name[10:] for p in (filled / "backups").iterdir()] == [".part"] and backup.newest() is None
 
 
 # ---- the alarm --------------------------------------------------------------------------------------------

@@ -83,7 +83,8 @@ a release.
   together, and one email 100 from everywhere. The addresses are forgotten within about an hour.
 - Behind an HTTPS proxy, the app must be told which proxy to believe (`FORWARDED_ALLOW_IPS`), as `deploy/` does.
   Otherwise everyone seems to come from one address, and the ten tries count for all lines together.
-- **Your documents** keeps names and dates for 90 days (`HISTORY_DAYS`), longer than the files. Its owner can delete a
+- **Your documents** keeps names and dates for 90 days (`HISTORY_DAYS`), or for as long as the files are there. It shows
+  the latest 50, and earlier ones that still have their files. Its owner can delete a
   document there at any time, files and line. The name with its last week stays for the week suggestion, and the
   name stays in the backups until they are replaced.
 - Accounts, sessions and history are in `var/app.db` (SQLite).

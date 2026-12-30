@@ -25,7 +25,7 @@ from pathlib import Path
 
 from lxml import etree
 
-from app.docx_parts import NS, W_NS, open_package, read_parts, whole, write_package
+from app.docx_parts import NS, W_NS, open_package, own_text, read_parts, whole, write_package
 from app.edits import blanks_span, label_span, number_span
 from app.fingerprint import extract_blocks
 from app.links import carry as carry_links
@@ -42,16 +42,18 @@ from app.watermark import apply_watermark
 
 W = "{%s}" % W_NS
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
-CELL_PADDING = 216  # Word's own, left and right together, in twentieths of a point
+WORDS_OWN_SIZE = 20  # of text in a file that says none at all, in half points
+CELL_PADDING = 216 # Word's own, left and right together, in twentieths of a point
 LONG_LINE, SHORT_LINE = 90, 20  # characters: about two lines, and half a line, of a column that is half a page wide
 MIN_MARGIN = 720  # half an inch: a table may stick out this far to the left without leaving the paper
 
 # Run formatting that fights the skin's styles; bold / italic / underline are kept.
-_STRIP_RUN_FORMAT = {"rFonts", "sz", "szCs", "color", "shd", "highlight", "lang", "kern", "position"}
+_STRIP_RUN_FORMAT = {"rFonts", "sz", "szCs", "color", "shd", "highlight", "lang", "kern"}
+_SIZES = ("sz", "szCs")
 _SYMBOL_FONT = re.compile(r"dings|^symbol$|^marlett$|^mt extra$", re.I)
-_BETWEEN_BLANKS = {"sym", "oMath", "drawing", "pict", "object", "br", "cr", "footnoteReference", "endnoteReference"}
+_BETWEEN_BLANKS = {"sym", "noBreakHyphen", "oMath", "drawing", "pict", "object", "br", "cr", "footnoteReference", "endnoteReference"}
 # What a run can have from a style that says something, besides a symbol font. Hidden text must stay hidden.
-_SAYS_SOMETHING = ("w:b", "w:i", "w:u", "w:strike", "w:dstrike", "w:vertAlign", "w:vanish")
+_SAYS_SOMETHING = ("w:b", "w:i", "w:u", "w:strike", "w:dstrike", "w:vertAlign", "w:position", "w:vanish")
 _TRACKED_MARKS =("ins", "del", "moveFrom", "moveTo")  # the end of a paragraph was added, deleted or moved
 
 
@@ -87,13 +89,13 @@ class TransformResult:
 # ---- text replacement across runs ------------------------------------------------------------
 
 def _text(p: etree._Element) -> str:
-    return "".join(t.text or "" for t in p.iter(W + "t"))
+    return "".join(t.text or "" for t in own_text(p))
 
 
 def _replace_span(p: etree._Element, start: int, end: int, replacement: str) -> None:
     """Replace characters [start, end) of the paragraph's text, even when Word has split them
     across several runs. Runs (and their formatting) are kept; only their text changes."""
-    nodes = list(p.iter(W + "t"))
+    nodes = own_text(p)
     texts = [t.text or "" for t in nodes]
     pos, placed = 0, False
     for node, text in zip(nodes, texts):
@@ -171,9 +173,9 @@ def _collapse_blanks(p: etree._Element, from_: int, to: int) -> bool:
 
 def _something_between(p: etree._Element, start: int, end: int) -> bool:
     """A symbol, formula, picture or new line stands between these characters: `_text` does not have those."""
-    pos = 0
+    pos, own = 0, set(own_text(p))
     for el in p.iter(etree.Element):
-        if el.tag == W + "t":
+        if el in own:
             pos += len(el.text or "")
         elif start <= pos < end and etree.QName(el).localname in _BETWEEN_BLANKS:
             return True
@@ -219,13 +221,19 @@ def _clean_paragraph(p: etree._Element, style: str | None, keep_next: bool, ctx:
     for bm in list(p.iter(W + "bookmarkStart", W + "bookmarkEnd")):
         bm.getparent().remove(bm)
     symbols = _keep_from_styles(p, style, ctx)
+    _keep_sizes([r for box in p.iter(W + "txbxContent") for r in box.iter(W + "r")], ctx)
+    boxed = {el for box in p.iter(W + "txbxContent") for el in box.iter(W + "r", W + "rPr")}  # also the rPr that were just made
     for rpr in p.iter(W + "rPr"):
         for child in list(rpr):
             name = etree.QName(child).localname
-            if name in _STRIP_RUN_FORMAT and not (name == "rFonts" and rpr in symbols):
+            if name in _STRIP_RUN_FORMAT and not (name == "rFonts" and rpr in symbols) and not (name in _SIZES and rpr in boxed):
                 rpr.remove(child)
-    # Lines to write on are content, not formatting. A heading gets those of its style from the skin.
-    lines = [e for name in ("w:pBdr", "w:tabs") if (e := ctx.styles.lines(p, name, own_only=bool(style))) is not None]
+    # Lines to write on are content, not formatting. Those of a style for headings are replaced by the skin's, but a
+    # line that only looks like a heading, such as "Name:" in bold, can have its line to write on from a style.
+    replaced = bool(style) and ctx.styles.heading_level(p) is not None
+    lines = [e for name in ("w:pBdr", "w:tabs") if (e := ctx.styles.lines(p, name, own_only=replaced)) is not None]
+    bidi = p.find("w:pPr/w:bidi", NS)
+    bidi = copy.deepcopy(ctx.styles.of(p, "w:pPr/w:bidi") if bidi is None else bidi)
     for q in listed:  # a text box keeps the rest of its formatting
         if q is not p and (ppr := q.find("w:pPr", NS)) is not None:
             for name in ("w:pBdr", "w:tabs"):
@@ -242,6 +250,8 @@ def _clean_paragraph(p: etree._Element, style: str | None, keep_next: bool, ctx:
     if keep_next:
         etree.SubElement(ppr, W + "keepNext")
     ppr.extend(lines)  # Word wants borders and tabs here, before the spacing
+    if bidi is not None:  # from right to left
+        ppr.append(bidi)
     if not style:  # headings get their spacing from the style
         sp = etree.SubElement(ppr, W + "spacing")
         for k, v in ctx.spacing.items():
@@ -250,13 +260,26 @@ def _clean_paragraph(p: etree._Element, style: str | None, keep_next: bool, ctx:
     if marks or (ctx.text_size and not style):
         etree.SubElement(ppr, W + "rPr").extend(marks)
     if ctx.text_size and not style:  # headings have the size of their style
-        for name in ("sz", "szCs"):
+        for name in _SIZES:
             size = etree.Element(W + name)
             size.set(W + "val", ctx.text_size)
-            for r in (ppr, *p.iter(W + "r")):  # an automatic number has the size of its line's end
+            for r in (ppr, *(r for r in p.iter(W + "r") if r not in boxed)):  # an automatic number has the size of its line's end
                 copy_onto(r, size)
     for q, used in listed.items():
         ctx.carrier.number(q, used)
+
+
+def _keep_sizes(runs: list[etree._Element], ctx: _Ctx) -> None:
+    """Text in a text box keeps its size, also the one it has from a style: the box does not grow with it, so
+    larger text would be cut off."""
+    for r in runs:
+        if r.find("w:rPr/w:sz", NS) is None:
+            found = ctx.styles.of_run(r, "w:sz")
+            found = ctx.styles.of(next(r.iterancestors(W + "p")), "w:rPr/w:sz") if found is None else found
+            if found is None:
+                found = etree.Element(W + "sz")
+                found.set(W + "val", str(ctx.styles.default_size or WORDS_OWN_SIZE))
+            copy_onto(r, found)
 
 
 def _keep_from_styles(p: etree._Element, style: str | None, ctx: _Ctx) -> set[etree._Element]:
@@ -499,10 +522,15 @@ def build_body(input_docx: Path, rulebook: dict, skin_parts: dict[str, bytes]) -
     narrowed = 0
     for i, el in enumerate(old_body):
         if el.tag == W + "p":
-            role = roles.get(i)
-            if role is None:
-                continue  # spacer paragraph: no text, spacing comes from the skin's styles
-            p = copy.deepcopy(el)
+            role, marks = roles.get(i), []
+            if role is None:  # spacer paragraph: no text, spacing comes from the skin's styles
+                marks = el.findall(".//w:fldChar", NS)
+                if not marks:
+                    continue
+            if marks and items and items[-1][0] == "p":  # the end of a field, such as a link, that started above
+                etree.SubElement(items[-1][1], W + "r").extend(copy.deepcopy(marks))
+                continue
+            p, role = copy.deepcopy(el), role or "plain_text"
             columns = _process_paragraph(p, role, rules, ctx)
             items.append(("p", p, columns))
         elif el.tag == W + "tbl":

@@ -106,8 +106,13 @@ def _check_layout(layout, errs: list[str]) -> None:
     if not isinstance(layout, dict):
         errs.append("layout must be an object")
         return
-    fl = floors()
-    margins = layout.get("page", {}).get("margins_in", {})
+    page = layout.get("page", {})
+    groups = {"page": page, "page.margins_in": page.get("margins_in", {}) if isinstance(page, dict) else {},
+              "body_font": layout.get("body_font", {}), "paragraph_spacing_pt": layout.get("paragraph_spacing_pt", {})}
+    if wrong := [name for name, group in groups.items() if not isinstance(group, dict)]:
+        errs += [f"layout.{name} must be an object" for name in wrong]
+        return
+    fl, margins = floors(), groups["page.margins_in"]
     for side in ("top", "right", "bottom", "left"):
         if side in margins:
             _check_range(errs, f"layout.page.margins_in.{side}", margins[side], lo=fl["margin_min_in"], hi=MARGIN_MAX_IN)

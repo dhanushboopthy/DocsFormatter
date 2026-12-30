@@ -1,6 +1,7 @@
 """The versions of a saved layout: seeing them, and going back to an earlier one."""
 
 import copy
+from pathlib import Path
 
 import pytest
 from test_accounts import person, server, upload  # noqa: F401
@@ -78,6 +79,33 @@ def test_a_damaged_choice_falls_back_to_the_newest(damaged, add_version, old_sam
     add_version(13)
     (settings.rulebooks_dir / f"{ID}.use").write_text(damaged)
     assert in_use(old_sample) == 2
+
+
+@pytest.mark.parametrize("which", ["v2.json", "v2.status.json"])
+def test_a_damaged_file_costs_that_version_only(which, add_version, old_sample):
+    """Without this, one of them stopped every conversion."""
+    add_version(13)
+    path = settings.rulebooks_dir / f"{ID}.{which}"
+    path.write_text(path.read_text()[:15])
+    assert in_use(old_sample) == 1
+    assert next_version(ID, settings.rulebooks_dir) == 3 and add_version(14) == 3
+    assert in_use(old_sample) == 3
+
+
+@pytest.mark.parametrize("step", ["save", "promote"])
+def test_a_layout_that_is_written_only_halfway_does_not_count(step, add_version, old_sample, monkeypatch):
+    if step == "promote":
+        add_version(13, approved=False)
+    before, write = files(), Path.write_text
+
+    def full(path, text, *args, **kwargs):
+        write(path, text[:15])
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patch, pytest.raises(OSError):
+        patch.setattr(Path, "write_text", full)
+        add_version(13) if step == "save" else promote(ID, 2, settings.rulebooks_dir)
+    assert files() == before and not list(settings.rulebooks_dir.glob("*.tmp"))
 
 
 def test_a_layout_that_is_off_stays_off_until_a_version_is_chosen(add_version, old_sample):

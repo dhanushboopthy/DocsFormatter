@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import sqlite3
 import time
+from pathlib import Path
 
+from app.config import settings
 from app.db import connect
 from app.jobs import Job
 
@@ -46,11 +48,16 @@ def last_level(user_id: int | None) -> str | None:
     return row["level"] if row else None
 
 
+def _has_files(job_id: str) -> bool:
+    return (Path(settings.jobs_dir) / job_id).is_dir()
+
+
 def latest(user_id: int | None, limit: int) -> list[sqlite3.Row]:
-    """The person's packets, newest first."""
+    """The person's packets, newest first: the latest `limit`, and every earlier one that still has files. Without its
+    line, nobody could open or delete those any more."""
     with connect() as db:
-        return db.execute("SELECT * FROM packets WHERE user_id IS ? ORDER BY created_at DESC LIMIT ?",
-                          (user_id, limit)).fetchall()
+        rows = db.execute("SELECT * FROM packets WHERE user_id IS ? ORDER BY created_at DESC", (user_id,)).fetchall()
+    return rows[:limit] + [r for r in rows[limit:] if _has_files(r["job_id"])]
 
 
 def of_batch(batch: str, user_id: int | None) -> list[sqlite3.Row]:
@@ -61,5 +68,7 @@ def of_batch(batch: str, user_id: int | None) -> list[sqlite3.Row]:
 
 
 def purge(days: float) -> None:
+    """Forget packets from longer ago, but none that still has files: on your own computer those are kept."""
     with connect() as db:
-        db.execute("DELETE FROM packets WHERE created_at < ?", (time.time() - days * 86400,))
+        old = db.execute("SELECT job_id FROM packets WHERE created_at < ?", (time.time() - days * 86400,)).fetchall()
+        db.executemany("DELETE FROM packets WHERE job_id = ?", [(r["job_id"],) for r in old if not _has_files(r["job_id"])])
