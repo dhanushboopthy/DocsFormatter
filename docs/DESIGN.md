@@ -255,7 +255,9 @@ plain-language messages.
 2. `check_header_footer`: the **default** header and footer are resolved through the page setup and
    relationships (they are the ones every page uses); Level, subject label and Week each appear exactly
    once with the form's values; the default header still holds the watermark/logo images.
-3. `check_structure`: the output has at least as many tables and images as the Old.
+3. `check_structure`: the output has at least as many tables and images as the Old. `check_tables` (`tables.py`): each
+   table of the Old is in the output with the same rows, columns, merged cells and text in each cell, in the same order.
+   Tables that the layout adds for questions side by side are passed over; a table may only get narrower.
 4. **Content rule (D2), `missing_old_text`:** each Old paragraph or table cell must appear in the output
    verbatim, or as a form a *declared* edit can produce (`edits.apply_edits`, all subsets of the applied
    edits). Each output line accounts for one Old line, so deleting one of two identical lines is caught.
@@ -273,9 +275,11 @@ What was changed to make things fit (a picture made smaller, a table narrowed) i
 should look at, such as a floating text box that may cover text, is also shown with the result, as a neutral note.
 
 There is a report (`report_page.py`), offered in the page only when a packet failed, as the client wants no technical
-details; `GET /api/jobs/{id}/report.html` has it for every packet: each check with its result, page counts, what to look at,
-missing text, and every line that a declared edit changed, before and after. It holds text of the packet, so it is
-only for its owner and is deleted with the packet.
+details; `GET /api/jobs/{id}/report.html` has it for every packet: its id, the time, the version of the app
+(`config.VERSION`), each check with its result, how much of everything is in the original and in the result, page counts,
+what to look at, and how many lines the declared edits changed. **It has no text of the packet in it**, only the name of
+the file, so its owner can send it to whoever looks into a problem. The missing text itself is only in `job.json`, and in
+the table that `scripts/check_packets.py` writes.
 
 A failing report means the output file is deleted and never offered. Measured on the samples: Example 1
 14 to 7 pages (about 50%), Example 2 5 to 3 pages (about 40%).

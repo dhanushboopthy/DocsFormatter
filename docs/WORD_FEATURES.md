@@ -2,14 +2,15 @@
 
 What happens to each thing a packet can contain. Nothing is dropped without a word: it is kept, changed on purpose,
 or the packet is refused with a message that names it. Tests: `tests/test_content_loss.py`,
-`tests/test_numbering.py`, `tests/test_pictures.py`, `tests/test_links_notes.py`, `tests/test_hidden_loss.py`.
+`tests/test_numbering.py`, `tests/test_pictures.py`, `tests/test_tables.py`, `tests/test_links_notes.py`,
+`tests/test_hidden_loss.py`.
 
 ## Kept
 | Feature | Note |
 |---|---|
 | Text, accents, symbols, tabs | Every line, once and in the same order; checked on each result |
 | Bold, italic, underline, strike-through, raised and lowered text, hidden text, also when they come from a style | Headings get the look of the template |
-| Tables, with merged cells and tables inside tables | Also the borders of a table style that the template does not have. Not kept: what such a style does only to some rows or columns, such as a bold first row |
+| Tables, with merged cells and tables inside tables | Rows, columns, merged cells and the text of each cell are compared on each result. Also kept: the borders of a table style that the template does not have. Not kept: what such a style does only to some rows or columns, such as a bold first row |
 | Headings | Get the look of the template |
 | Numbers typed by hand, such as `1.` | May change to `1)`, see below |
 | Automatic numbers and bullets, with their levels and restarts, also on empty lines | Compared on each result. A picture used as a bullet becomes the plain character |
@@ -54,4 +55,4 @@ or the packet is refused with a message that names it. Tests: `tests/test_conten
 | Macros, passwords, damaged files | Refused for safety |
 
 Detection is in `app/features.py`. As a second net, the finished file is refused if it refers to something that is not
-in it, or if its text is missing, added or out of order (`app/validate_out.py`).
+in it, if a table changed, or if its text is missing, added or out of order (`app/validate_out.py`).

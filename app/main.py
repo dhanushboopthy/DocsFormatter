@@ -29,7 +29,7 @@ from app import (
     account_routes, accounts, backup, batches, brand, header, health, history, logs, packets, pages, pipeline,
     report_page, subjects, worker,
 )
-from app.config import settings
+from app.config import VERSION, settings
 from app.jobs import Job, State, create_job, delete_job, purge_old, save_job
 from app.security import guard
 from app.watermark import MODES as WATERMARK_MODES
@@ -68,13 +68,14 @@ async def _lifespan(_: FastAPI):
     worker.stop()
 
 
-app = FastAPI(title="Document Formatter", version="0.1.0", lifespan=_lifespan)
+app = FastAPI(title="Document Formatter", version=VERSION, lifespan=_lifespan)
 app.middleware("http")(guard)
 app.include_router(account_routes.router)
 
 STATIC_DIR = Path(__file__).parent / "static"
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 SERVABLE = pipeline.SERVABLE
+IN_ANSWERS = ("ok", "errors", "warnings", "missing_text", "old_pages", "new_pages", "page_reduction")
 
 
 class ChatBody(BaseModel):
@@ -127,8 +128,8 @@ def _job_response(job: Job) -> dict:
         "working": job.working,  # "waiting", "working" or null
         "notice": job.notice,
         "messages": job.messages,
-        # Every check, adjustment and changed line is in the report to download, not in each answer.
-        "report": {k: v for k, v in job.report.items() if k not in ("checks", "changes", "adjusted", "made_at")} or None,
+        # The rest, such as every check and adjustment, is in the report to download, not in each answer.
+        "report": {k: v for k, v in job.report.items() if k in IN_ANSWERS} or None,
         "rulebook": (
             {"id": job.rulebook_id, "version": job.rulebook_version, "status": job.rulebook_status}
             if job.rulebook_id else None
