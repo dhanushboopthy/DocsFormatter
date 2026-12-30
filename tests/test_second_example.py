@@ -103,20 +103,17 @@ def test_the_second_example_is_a_realistic_demo_with_a_real_page_saving(client, 
     with open(SECOND, "rb") as f:
         job = client.post("/api/jobs", files={"file": (SECOND.name, f, DOCX)},
                           data={"level": "A", "subject": "ELA", "week": "3"}).json()
-    report = client.post(f"/api/jobs/{job['id']}/preview/approve").json()["report"]
+    report = job["report"]
     assert report["old_pages"] >= 5
     assert report["page_reduction"] >= 0.30, report
 
 
-def test_the_second_example_goes_preview_then_converts_then_is_remembered(client):
+def test_the_second_example_is_converted_reviewed_and_then_remembered(client):
     with open(SECOND, "rb") as f:
         job = client.post("/api/jobs", files={"file": (SECOND.name, f, DOCX)},
                           data={"level": "A", "subject": "ELA", "week": "3"}).json()
-    assert job["state"] == "PREVIEW_PENDING", job
-
-    done = client.post(f"/api/jobs/{job['id']}/preview/approve").json()
-    assert done["state"] == "OUTPUT_VALIDATED", done
-    assert done["report"]["ok"] is True and done["report"]["errors"] == []
+    assert job["state"] == "OUTPUT_VALIDATED" and job["to_review"] is True, job
+    assert job["report"]["ok"] is True and job["report"]["errors"] == []
 
     approved = client.post(f"/api/jobs/{job['id']}/output/approve").json()
     assert approved["rulebook"]["status"] == "approved"

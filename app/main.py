@@ -20,11 +20,14 @@ from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import account_routes, accounts, backup, batches, health, logs, packets, pipeline, report_page, subjects, weeks, worker
+from app import (
+    account_routes, accounts, backup, batches, brand, header, health, logs, packets, pages, pipeline, report_page,
+    subjects, worker,
+)
 from app.config import settings
 from app.jobs import Job, State, create_job, delete_job, purge_old, save_job
 from app.security import guard
@@ -75,10 +78,6 @@ class ChatBody(BaseModel):
     message: str = Field(max_length=1000)
 
 
-class FileName(BaseModel):
-    name: str = Field(max_length=1000)
-
-
 @app.exception_handler(Exception)
 async def _unexpected(_: Request, exc: Exception) -> JSONResponse:
     # The server logs the traceback; the user gets a sentence instead of a bare 500.
@@ -91,15 +90,24 @@ async def _busy(_: Request, exc: accounts.Busy) -> JSONResponse:
                         status_code=503, headers={"Retry-After": "2"})
 
 
-def own_job(job_id: str, request: Request) -> Job:
-    """The job in the path. Every route with a job id must get it from here: someone else's job answers
-    like one that does not exist."""
+def seen_job(job_id: str, request: Request) -> Job:
+    """The job in the path. Every route with a job id must get it from here or from own_job: someone else's job
+    answers like one that does not exist."""
     try:
         job = worker.load(job_id)
         if settings.sign_in and job.owner != request.state.user.id:
             raise FileNotFoundError(job_id)
-        os.utime(job.dir / "job.json")  # retention counts from the last use, and this is one
     except (ValueError, FileNotFoundError):
+        raise HTTPException(status_code=404, detail="job not found")
+    return job
+
+
+def own_job(job_id: str, request: Request) -> Job:
+    """The same for anything that counts as using the document: it is kept for a time after its last use."""
+    job = seen_job(job_id, request)
+    try:
+        os.utime(job.dir / "job.json")
+    except FileNotFoundError:  # deleted just now
         raise HTTPException(status_code=404, detail="job not found")
     return job
 
@@ -122,7 +130,10 @@ def _job_response(job: Job) -> dict:
             {"id": job.rulebook_id, "version": job.rulebook_version, "status": job.rulebook_status}
             if job.rulebook_id else None
         ),
-        "preview": f"{base}/preview" if job.state is State.PREVIEW_PENDING else None,
+        "to_review": batches.has_layout_to_save(job),
+        # Page pictures: {base}/pages/{before or after}/{number}.jpg. `result` changes with every conversion.
+        "pages": pages.counts(job) if servable else {side: 0 for side in pages.SIDES},
+        "result": job.result,
         "chat": job.chat,
         "watermark": job.form.get("watermark", "default"),
         "file_name": job.file_name,
@@ -182,24 +193,35 @@ def options(request: Request) -> dict:
             "max_batch": settings.max_batch}
 
 
-@app.post("/api/weeks/next")
-def suggested_week(body: FileName, request: Request) -> dict:
-    """The week to suggest for a file with this name: one after the person's last converted week, else 1.
-    It changes nothing. The name is not in the address, as every address is logged."""
-    return {"week": weeks.next_week(body.name, request.state.user.id)}
+@app.get("/brand/{kind}")
+def brand_picture(kind: str) -> Response:
+    """The client's logo (also on the sign-in page) or watermark, from the template. Our own icon if it has none."""
+    found = brand.picture(kind) if kind in brand.KINDS else None
+    headers = {"Cache-Control": "public, max-age=3600"}
+    if found:
+        return Response(found[0], media_type=found[1], headers=headers)
+    if kind != "logo":
+        raise HTTPException(status_code=404, detail="The template has no such picture.")
+    return FileResponse(STATIC_DIR / "icon.svg", headers=headers)
 
 
 @app.post("/api/jobs")
 def create_job_route(
     request: Request,
     file: UploadFile = File(...),
-    level: str = Form(...),
-    subject: str = Form(...),
-    week: str = Form(...),
+    level: str | None = Form(None),
+    subject: str | None = Form(None),
+    week: str | None = Form(None),
     watermark: str = Form("default"),
     watermark_image: UploadFile | None = File(None),
     batch: str | None = Form(None),
 ) -> dict:
+    if None in (level, subject, week):  # the page does not ask for them
+        given = {"level": level, "subject": subject, "week": week}
+        level, subject, week = {
+            **header.suggest(Path(file.filename or "").name, request.state.user.id),
+            **{k: v for k, v in given.items() if v is not None},
+        }.values()
     subject, subject_error = subjects.clean(subject)
     errors = _form_errors(level, subject_error, week)
     if batch is not None:
@@ -277,14 +299,45 @@ def retry(job: OwnJob) -> dict:
     return _job_response(_state_guard(worker.submit, job.id, pipeline.check_process, pipeline.process))
 
 
-@app.get("/api/jobs/{job_id}/preview")
-def get_preview(job: OwnJob) -> HTMLResponse:
-    return HTMLResponse(_state_guard(pipeline.preview_html, job))
+@app.post("/api/jobs/{job_id}/details")
+def change_details(
+    job: OwnJob,
+    level: str | None = Form(None),
+    subject: str | None = Form(None),
+    week: str | None = Form(None),
+    watermark: str | None = Form(None),
+    watermark_image: UploadFile | None = File(None),
+) -> dict:
+    """Convert again with another watermark or other header values. What is left out stays as it is."""
+    form, picture, info = {}, None, None
+    new_subject, subject_error = subjects.clean(job.form["subject"] if subject is None else subject)
+    errors = _form_errors(job.form["level"] if level is None else level, subject_error, str(job.form["week"]) if week is None else week)
+    if watermark is not None and watermark not in WATERMARK_MODES:
+        errors.append("Watermark must be the default, your own image, or none.")
+    elif watermark == "custom":
+        picture, info, error = _read_watermark(watermark_image)
+        if error:
+            errors.append(error)
+    if errors:
+        raise HTTPException(status_code=422, detail=errors)
+    for key, value in (("level", level), ("subject", subject and new_subject), ("week", week and int(week)), ("watermark", watermark)):
+        if value is not None:
+            form[key] = value
+    return _job_response(_state_guard(
+        worker.submit, job.id, pipeline.check_details,
+        lambda j: pipeline.change_details(j, form, picture, info.ext if info else "")))
 
 
-@app.post("/api/jobs/{job_id}/preview/approve")
-def approve_preview(job: OwnJob) -> dict:
-    return _job_response(_state_guard(worker.submit, job.id, pipeline.check_approve_preview, pipeline.approve_preview))
+@app.get("/api/jobs/{job_id}/pages/{side}/{page}.jpg")
+def page_picture(job_id: str, side: str, page: int, request: Request, size: str = "large") -> FileResponse:
+    """One page, before or after. The small ones are for lists: looking at a list is no use of a document."""
+    if side not in pages.SIDES or size not in pages.WIDTHS:
+        raise HTTPException(status_code=404, detail="There is no such page.")
+    job = (seen_job if size == "small" else own_job)(job_id, request)
+    try:
+        return FileResponse(pages.picture(job, side, page, size), media_type="image/jpeg")
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="There is no such page.")
 
 
 @app.post("/api/jobs/{job_id}/chat")
@@ -305,7 +358,7 @@ def approve_output(job: OwnJob) -> dict:
 
 @app.post("/api/jobs/{job_id}/reject")
 def reject(job: OwnJob) -> dict:
-    """No to a new layout, as a plan or as a result. Packets that waited for it offer "Try again"."""
+    """No to a new layout. Packets that waited for it offer "Try again"."""
     return _job_response(_state_guard(worker.at_once, job.id, pipeline.reject))
 
 

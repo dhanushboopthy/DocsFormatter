@@ -7,6 +7,7 @@ from test_accounts import person, server, upload  # noqa: F401
 
 from app import audit, backup
 from app.config import settings
+from app.describe import changes, describe
 from app.fingerprint import build_fingerprint, extract_blocks
 from app.rulebook_store import layouts, load, lookup_approved, next_version, promote, save, switch, use, versions
 
@@ -122,12 +123,35 @@ def test_only_an_admin_can_go_back(add_version, old_sample):
 
 
 def test_the_settings_say_what_is_done_with_each_kind_of_block(committed_rulebook):
-    from app.preview import describe
-
     lines = describe(committed_rulebook)
     assert lines[0] == "Text 12 pt · Margins 1 in"
     assert any("drop label" in line for line in lines) and any("columns" in line for line in lines)
     assert len(lines) == len(set(lines))
+
+
+def test_a_change_is_told_without_what_stayed_the_same(committed_rulebook):
+    now = copy.deepcopy(committed_rulebook)
+    now["layout"]["body_font"]["size_pt"] = 14
+    for rule in now["rules"]:
+        if rule["op"] == "side_by_side":
+            rule["args"] = {"columns": 4}
+    assert changes(committed_rulebook, committed_rulebook) == []
+    told = changes(committed_rulebook, now)
+    assert told[0] == "Text 14 pt" and "Numbered items: 4 columns" in told and "style" not in " ".join(told)
+
+
+# ---- names ----------------------------------------------------------------------------------------------------------
+
+def test_a_layout_can_be_given_a_name():
+    boss = person("boss@example.com", "Boss", is_admin=True)
+    layout = lambda: boss.get("/api/admin/layouts").json()[0]  # noqa: E731
+    assert layout()["name"] == "Layout 1" and layout()["blocks"][:2] == ["title", "plain_text"]
+    assert boss.post(f"/api/admin/layouts/{ID}", json={"name": "  Spelling   packet "}).status_code == 200
+    assert (layout()["name"], layout()["on"]) == ("Spelling packet", True) and audit.recent() == []
+    assert boss.post(f"/api/admin/layouts/{ID}", json={"name": "x" * 61}).status_code == 422
+    boss.post(f"/api/admin/layouts/{ID}", json={"name": " "})
+    assert layout()["name"] == "Layout 1"
+    assert person().post(f"/api/admin/layouts/{ID}", json={"name": "Mine"}).status_code == 403
 
 
 # ---- backups ------------------------------------------------------------------------------------------------------

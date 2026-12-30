@@ -30,6 +30,9 @@ def convert(client: httpx.Client, packet: Path) -> str:
     for kind, start in (("docx", b"PK"), ("pdf", b"%PDF")):
         if not client.get(job["downloads"][kind]).content.startswith(start):
             sys.exit(f"The {kind} file is not right.")
+    for side, pages in job["pages"].items():
+        if not pages or not client.get(f"/api/jobs/{job['id']}/pages/{side}/{pages}.jpg").content.startswith(b"\xff\xd8"):
+            sys.exit(f"The pages {side} cannot be shown.")
     report = job["report"]
     return f"Converted: {report['old_pages']} pages before, {report['new_pages']} after."
 

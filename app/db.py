@@ -55,6 +55,8 @@ CREATE TABLE layout_events (               -- see app/audit.py
   version INTEGER NOT NULL,
   action TEXT NOT NULL
 )
+""", """
+CREATE TABLE layout_names (layout TEXT PRIMARY KEY, name TEXT NOT NULL) -- given by an admin
 """)
 
 

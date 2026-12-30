@@ -89,4 +89,4 @@ def test_the_others_of_a_batch_do_not_wait_for_a_deleted_one():
     assert client.delete(f"/api/jobs/{first['id']}").status_code == 200
     [line] = client.get(f"/api/batches/{BATCH}").json()
     assert (line["file_name"], line["can_retry"]) == ("b.docx", True)
-    assert client.post(f"/api/jobs/{second['id']}/retry").json()["state"] == "PREVIEW_PENDING"
+    assert client.post(f"/api/jobs/{second['id']}/retry").json()["to_review"] is True

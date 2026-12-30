@@ -79,12 +79,10 @@ def new_layout(client):
                        data={"level": "D", "subject": "ELA", "week": "1"}).json()["id"]
 
 
-def test_asking_for_a_font_size_changes_the_file_and_the_preview(client, tmp_path):
+def test_asking_for_a_font_size_changes_the_file(client, tmp_path):
     job = new_layout(client)
-    assert "Text 12 pt" in client.get(f"/api/jobs/{job}/preview").text
-    client.post(f"/api/jobs/{job}/chat", json={"message": "font 14 pt"})
-    assert "Text 14 pt" in client.get(f"/api/jobs/{job}/preview").text
-    done = client.post(f"/api/jobs/{job}/preview/approve").json()
+    done = client.post(f"/api/jobs/{job}/chat", json={"message": "font 14 pt"}).json()
+    assert done["chat"][1]["text"] == "Done. Now: Text 14 pt."
     path = tmp_path / "r.docx"
     path.write_bytes(client.get(done["downloads"]["docx"]).content)
     assert b'<w:sz w:val="28"/>' in read_parts(path)["word/document.xml"]

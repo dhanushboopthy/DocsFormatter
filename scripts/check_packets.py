@@ -22,7 +22,6 @@ from __future__ import annotations
 import argparse
 import csv
 import os
-import re
 import shutil
 import sys
 import tempfile
@@ -33,7 +32,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app import pipeline, weeks  # noqa: E402
+from app import header, pipeline, weeks  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.jobs import State, create_job  # noqa: E402
 from app.validate_out import OutputError, convert_to_pdf, count_pdf_pages  # noqa: E402
@@ -70,9 +69,8 @@ def find_packets(folder: Path) -> tuple[list[Path], dict[str, Path]]:
 
 def form_for(name: str) -> dict:
     """Level and week as written in a file or folder name such as "Level B/Week_12 prefixes.docx"."""
-    level = re.search(r"level[\s_-]*([KABCD])(?![a-z])", name, re.I)
     return {
-        "level": level.group(1).upper() if level else "D",
+        "level": header.level_in_name(name) or "D",
         "subject": "ELA",
         "week": weeks.in_name(name) or settings.week_min,
         "watermark": "default",
@@ -90,8 +88,7 @@ def convert(packet: Path, name: str, out: Path, first_use: dict[str, str]) -> di
     shutil.copyfile(packet, source)
     try:
         pipeline.run(job, source)
-        if job.state is State.PREVIEW_PENDING:
-            pipeline.approve_preview(job)
+        if job.rulebook_status == "draft":
             row["Layout"] = "New"
         elif job.rulebook_id in first_use:
             row["Layout"] = f"Same as {first_use[job.rulebook_id]}"

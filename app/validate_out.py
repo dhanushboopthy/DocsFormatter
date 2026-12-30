@@ -336,13 +336,19 @@ def count_pdf_pages(pdf: Path) -> int:
 
 
 def _add_pages(report: OutputReport, input_docx: Path, output_docx: Path, work_dir: Path) -> None:
-    def pages(docx: Path, name: str) -> int:
-        return count_pdf_pages(convert_to_pdf(docx, work_dir / name, settings.lo_timeout_s))
+    def before() -> int:
+        kept = work_dir / "before.pdf"  # the original never changes, so once is enough; also shown (app/pages.py)
+        if not kept.exists():
+            os.replace(convert_to_pdf(input_docx, work_dir / "old", settings.lo_timeout_s), kept)
+        return count_pdf_pages(kept)
+
+    def after() -> int:
+        return count_pdf_pages(convert_to_pdf(output_docx, work_dir / "new", settings.lo_timeout_s))
 
     try:
         # Side by side: each run has its own LibreOffice profile, and the user is waiting for both.
         with ThreadPoolExecutor(max_workers=2) as pool:
-            old_run, new_run = pool.submit(pages, input_docx, "old"), pool.submit(pages, output_docx, "new")
+            old_run, new_run = pool.submit(before), pool.submit(after)
             old, new = old_run.result(), new_run.result()
     except OutputError as e:
         report.add("The file opens and its pages can be counted", [str(e)])

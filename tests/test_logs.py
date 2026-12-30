@@ -92,17 +92,15 @@ def test_nothing_of_a_packet_is_in_the_log(running, packet):  # noqa: F811
     def upload(data=source, level="D", name=NAME):
         return client.post("/api/jobs", files={"file": (f"{name}.docx", data)}, data={"level": level, "subject": SUBJECT, "week": "3"})
 
-    assert client.post("/api/weeks/next", json={"name": f"{NAME}.docx"}).json() == {"week": 1}
     job = finished(client, upload().json())
-    assert job["state"] == "PREVIEW_PENDING"
+    assert job["to_review"] is True, job
     client.post(f"/api/jobs/{job['id']}/chat", json={"message": f"{CHAT} please use 3 columns"})
     job = finished(client, client.get(f"/api/jobs/{job['id']}").json())
-    job = finished(client, client.post(f"/api/jobs/{job['id']}/preview/approve").json())
+    job = finished(client, client.post(f"/api/jobs/{job['id']}/details", data={"subject": SUBJECT, "watermark": "none"}).json())
     assert job["state"] == "OUTPUT_VALIDATED", job
     assert TEXT in client.get(job["report_link"]).text or client.get(job["downloads"]["docx"]).status_code == 200
 
     crashed = finished(client, upload(level="K").json())  # a new layout as well
-    crashed = finished(client, client.post(f"/api/jobs/{crashed['id']}/preview/approve").json())
     assert crashed["state"] == "FAILED"
     assert client.get("/api/packets", headers={"Connection": "close"}).status_code == 500  # uvicorn hangs up after one
     assert upload(packet(p(t(REFUSED) + '<w:r><w:commentReference w:id="0"/></w:r>')).read_bytes(), name=REFUSED).status_code == 400

@@ -116,8 +116,8 @@ Rules bind to roles, not to positions or counts.
 ## 7. Versioning and status
 
 - New plans start as `draft`, `created_by: "app"`, `rulebook_id: layout_<first 8 chars of the hash>`. The
-  draft lives only in the job until the user approves the preview; then it is saved as the next free
-  version number of that id.
-- Each chat revision creates version N+1, `created_by: "app+chat"`, or `"ai+chat"` when the AI made it.
-- User approval of the **real output** (D4) promotes that version through the sidecar status file.
+  draft lives only in the job until the user approves the real pages (D4); then it is saved as the next free
+  version number of that id, and approved through the sidecar status file.
+- Each change the user asks for makes a new draft, `created_by: "app+chat"`, or `"ai+chat"` when the AI made it. Only the
+  one that is approved is saved.
 - The store only returns `approved` rulebooks for automatic lookups, newest version first.

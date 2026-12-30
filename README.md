@@ -7,9 +7,9 @@ Converts weekly ELA homework packets (`.docx`) from the "Old" plain format into 
 "New" house style: header, footer and watermark on every page, cleaner headings, and a more
 space-efficient layout (target: about 30% fewer pages, no content lost).
 
-If an uploaded file is in a layout the service has not seen before, an LLM drafts a
-**rulebook** from the file's *structure metadata only* (never its text). The user previews it,
-approves it, and it is saved for all future packets with that layout.
+If an uploaded file is in a layout the service has not seen before, the app plans a **rulebook** by its own rules
+and converts the file. The user compares the real pages, before and after, asks for changes if needed and approves
+them. Then the rulebook is saved for all future packets with that layout.
 
 ## Documentation
 
@@ -36,8 +36,8 @@ uvicorn app.main:app --reload
 pytest
 ```
 
-Requires LibreOffice (`soffice`) on `PATH` for page counts and "does it open" checks (set `CHECK_PAGES=0`
-to run without it).
+Requires LibreOffice (`soffice`) for page counts and "does it open" checks, and `pdftoppm` (package `poppler-utils`)
+for the pictures of the pages, both on `PATH`. Set `CHECK_PAGES=0` to run without them; then no pages are shown.
 
 Two groups of tests are skipped by default, so a plain `pytest` is fast:
 
@@ -71,18 +71,27 @@ a release.
   together, and one email 100 from everywhere. The addresses are forgotten within about an hour.
 - Behind an HTTPS proxy, the app must be told which proxy to believe (`FORWARDED_ALLOW_IPS`), as `deploy/` does.
   Otherwise everyone seems to come from one address, and the ten tries count for all lines together.
-- **My documents** keeps names and dates for 90 days (`HISTORY_DAYS`), longer than the files. Its owner can delete a
+- **Your documents** keeps names and dates for 90 days (`HISTORY_DAYS`), longer than the files. Its owner can delete a
   document there at any time, files and line. The name with its last week stays for the week suggestion, and the
   name stays in the backups until they are replaced.
 - Accounts, sessions and history are in `var/app.db` (SQLite).
 
+## What is printed in the header and footer
+
+The upload asks for nothing but the file. The level and week come from the file name if it says them, such as
+`#Week12_LevelC_ELA.docx`. Otherwise the level is the one of the person's last packet (at first K), the subject is ELA,
+and the week is 1, or one more than the last time for a file with the same name. All three, and the watermark, can be
+changed on the finished document, which converts it again.
+
+The logo on the app's own pages comes from the template too (`app/brand.py`).
+
 ## Many packets at once
 
-Choose or drop several files, up to 30 (`MAX_BATCH`). They share one level, subject and watermark, and each has its
-own week. One bad file does not stop the others, and everything that is ready downloads as one zip.
+Choose or drop several files, up to 30 (`MAX_BATCH`). One bad file does not stop the others, and everything that is
+ready downloads as one zip.
 
 A new layout is planned and reviewed once: the first packet with it says **Needs review**, and the others wait. When
-its layout is saved, they convert by themselves.
+it is approved, they convert by themselves.
 
 ## Showing it to a client
 
@@ -131,7 +140,9 @@ app/
   worker.py          The line of packets being worked on; puts them back after a crash or restart
   batches.py         Packets uploaded together: which one is reviewed for a new layout
   accounts.py        People, passwords, sessions; also the command that adds the first admin
-  account_routes.py  Sign-in, own password, "My documents" and the admin page
+  account_routes.py  Sign-in, own password, "Your documents" and the Manage page
+  header.py          Level, subject and week for an upload that does not say them
+  brand.py           The client's logo and watermark, from the template, for the app's own pages
   packets.py         Lists of packets: history and batches
   db.py              SQLite file for accounts, sessions and history
   audit.py           The record of who approved, rejected or switched a layout, and when
@@ -157,7 +168,8 @@ app/
   roles.py           What each line is: heading, directions, question, ...
   planner.py         Plans new layouts, and the usual changes, without an AI
   ai_client.py       OpenRouter client for changes a user asks for, metadata-only payloads
-  preview.py         Placeholder (structure-only) preview
+  describe.py        A layout, and what a change made different, in words
+  pages.py           Pictures of the pages, before and after
   report_page.py     The validation report to download
   transform.py       Apply rulebook onto the New skin, write the output docx
   validate_out.py    Output validation (valid docx, content rules, LibreOffice, pages)

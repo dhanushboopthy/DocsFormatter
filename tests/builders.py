@@ -21,6 +21,24 @@ def png_of(width: int, height: int, pixels: list[bytes]) -> bytes:
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
+def pdf(*pages: str) -> bytes:
+    """A real PDF with one line of large text on each page, as LibreOffice makes one of a document."""
+    kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(len(pages)))
+    objects = ["<</Type/Catalog/Pages 2 0 R>>", f"<</Type/Pages/Kids[{kids}]/Count {len(pages)}>>",
+               "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+    for i, text in enumerate(pages):
+        drawing = f"BT /F1 40 Tf 60 700 Td ({text}) Tj ET"
+        objects += [f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents {5 + 2 * i} 0 R/Resources<</Font<</F1 3 0 R>>>>>>",
+                    f"<</Length {len(drawing)}>>\nstream\n{drawing}\nendstream"]
+    out, places = "%PDF-1.4\n", []
+    for number, content in enumerate(objects, 1):
+        places.append(len(out))
+        out += f"{number} 0 obj\n{content}\nendobj\n"
+    table = "".join(f"{place:010d} 00000 n \n" for place in places)
+    return (f"{out}xref\n0 {len(objects) + 1}\n0000000000 65535 f \n{table}trailer\n<</Size {len(objects) + 1}/Root 1 0 R>>\n"
+            f"startxref\n{len(out)}\n%%EOF\n").encode()
+
+
 def jpeg_header(width: int, height: int) -> bytes:
     """The start of a JPEG (APP0, then a baseline start-of-frame): enough to read its size."""
     app0 = b"\xff\xe0" + struct.pack(">H", 16) + b"JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"

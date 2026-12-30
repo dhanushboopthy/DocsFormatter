@@ -73,7 +73,7 @@ def test_the_upload_answers_at_once_and_the_work_follows(client, held):
     assert body["working"] in ("waiting", "working") and body["state"] == "VALIDATED"
     assert client.get("/api/packets").json()[0]["status"] in ("Waiting", "Converting")
     held.set()
-    assert done(client, body["id"])["state"] == "PREVIEW_PENDING"
+    assert done(client, body["id"])["state"] == "OUTPUT_VALIDATED"
 
 
 def test_work_that_ends_while_it_is_being_asked_about_is_not_shown_half_done(client, held, monkeypatch):
@@ -92,7 +92,7 @@ def test_work_that_ends_while_it_is_being_asked_about_is_not_shown_half_done(cli
     monkeypatch.setattr(worker, "load_job", finish_first)
     body = client.get(f"/api/jobs/{job_id}").json()
     assert body["working"] == "working" and body["state"] == "VALIDATED"  # so the page asks again
-    assert client.get(f"/api/jobs/{job_id}").json()["state"] == "PREVIEW_PENDING"
+    assert client.get(f"/api/jobs/{job_id}").json()["state"] == "OUTPUT_VALIDATED"
 
 
 def test_only_so_many_at_once_and_the_rest_wait_their_turn(client, held):
@@ -100,7 +100,7 @@ def test_only_so_many_at_once_and_the_rest_wait_their_turn(client, held):
     until(lambda: [worker.status(i) for i in ids].count("working") == settings.workers)
     assert [worker.status(i) for i in ids] == ["working"] * settings.workers + ["waiting"] * 2
     held.set()
-    assert {done(client, i)["state"] for i in ids} == {"PREVIEW_PENDING"}
+    assert {done(client, i)["state"] for i in ids} == {"OUTPUT_VALIDATED"}
 
 
 def test_a_second_click_does_not_start_the_same_work_twice(client, monkeypatch):
@@ -114,11 +114,11 @@ def test_a_second_click_does_not_start_the_same_work_twice(client, monkeypatch):
         real(job, rulebook)
 
     monkeypatch.setattr(pipeline, "_convert", slow)
-    first = client.post(f"/api/jobs/{job_id}/preview/approve")
-    second = client.post(f"/api/jobs/{job_id}/preview/approve")
-    feedback = client.post(f"/api/jobs/{job_id}/chat", json={"message": "use 4 columns"})
+    first = client.post(f"/api/jobs/{job_id}/chat", json={"message": "use 4 columns"})
+    second = client.post(f"/api/jobs/{job_id}/chat", json={"message": "use 4 columns"})
+    watermark = client.post(f"/api/jobs/{job_id}/details", data={"watermark": "none"})
     saving = client.post(f"/api/jobs/{job_id}/output/approve")
-    assert [r.status_code for r in (first, second, feedback, saving)] == [200, 409, 409, 409]
+    assert [r.status_code for r in (first, second, watermark, saving)] == [200, 409, 409, 409]
     assert "already being worked on" in second.json()["detail"]
     go.set()
     assert done(client, job_id)["state"] == "OUTPUT_VALIDATED" and len(runs) == 1
@@ -129,7 +129,7 @@ def test_two_people_with_the_same_new_layout_get_a_version_each(client):
     for i in ids:
         done(client, i)
     for i in ids:
-        assert client.post(f"/api/jobs/{i}/preview/approve").status_code == 200
+        assert client.post(f"/api/jobs/{i}/output/approve").status_code == 200
     results = [done(client, i) for i in ids]
     assert {r["state"] for r in results} == {"OUTPUT_VALIDATED"}
     assert sorted(r["rulebook"]["version"] for r in results) == [1, 2, 3, 4]
@@ -137,8 +137,6 @@ def test_two_people_with_the_same_new_layout_get_a_version_each(client):
 
 def test_a_crash_puts_the_packet_back_with_its_earlier_result(client, monkeypatch):
     job_id = upload(client)["id"]
-    done(client, job_id)
-    client.post(f"/api/jobs/{job_id}/preview/approve")
     before = done(client, job_id)
     file_before = client.get(before["downloads"]["docx"]).content
 
@@ -160,8 +158,6 @@ def test_a_crash_puts_the_packet_back_with_its_earlier_result(client, monkeypatc
 
 def test_a_crash_after_the_new_file_was_made_keeps_the_earlier_one(client, monkeypatch):
     job_id = upload(client)["id"]
-    done(client, job_id)
-    client.post(f"/api/jobs/{job_id}/preview/approve")
     before = done(client, job_id)
     file_before = client.get(before["downloads"]["docx"]).content
 
@@ -187,8 +183,6 @@ def test_a_suggestion_that_cannot_be_saved_does_not_fail_the_conversion(client, 
 
     monkeypatch.setattr("app.pipeline.weeks.record", disk_full)
     job_id = upload(client)["id"]
-    done(client, job_id)
-    client.post(f"/api/jobs/{job_id}/preview/approve")
     assert done(client, job_id)["state"] == "OUTPUT_VALIDATED"
 
 
@@ -250,4 +244,4 @@ def test_a_restart_puts_unfinished_packets_back_and_try_again_works(monkeypatch)
             assert new.get("/api/packets").json()[0]["status"] == "Not finished"
             assert not (settings.jobs_dir / i / "undo.json").exists()
         new.post(f"/api/jobs/{ids[0]}/retry")
-        assert done(new, ids[0])["state"] == "PREVIEW_PENDING"
+        assert done(new, ids[0])["state"] == "OUTPUT_VALIDATED"

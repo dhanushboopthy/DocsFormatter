@@ -86,11 +86,10 @@ def test_only_a_change_the_user_asks_for_goes_to_the_ai_and_only_with_the_struct
     with respx.mock(base_url=BASE, assert_all_called=False) as router:
         route = router.post("/chat/completions").mock(side_effect=simulated_model)
         job = upload(real_client, SECOND, level="A", week="3")
-        assert job["state"] == "PREVIEW_PENDING", job
+        assert job["to_review"] is True, job
         assert route.call_count == 0  # a new layout is planned without the AI
         changed = real_client.post(f"/api/jobs/{job['id']}/chat", json={"message": CHAT}).json()
         assert changed["rulebook"]["version"] == 2 and "Text 13 pt" in changed["chat"][1]["text"]
-        real_client.post(f"/api/jobs/{job['id']}/preview/approve")
         done = real_client.post(f"/api/jobs/{job['id']}/output/approve").json()
     assert done["rulebook"]["status"] == "approved"
 
@@ -161,6 +160,9 @@ def test_example_1_end_to_end_with_real_page_savings(client, old_sample, tmp_pat
     assert job["report"]["page_reduction"] >= 0.30
     pdf = client.get(job["downloads"]["pdf"])
     assert pdf.status_code == 200 and pdf.headers["content-type"] == "application/pdf"
+    assert job["pages"] == {"before": job["report"]["old_pages"], "after": job["report"]["new_pages"]}
+    for side, last in job["pages"].items():  # the pages as people see them in the review
+        assert client.get(f"/api/jobs/{job['id']}/pages/{side}/{last}.jpg").content[:2] == b"\xff\xd8"
     header, footer = header_and_footer(client, job["downloads"]["docx"], tmp_path)
     assert "Level D" in header and "Week 1" in footer
 
@@ -170,9 +172,8 @@ def test_example_1_end_to_end_with_real_page_savings(client, old_sample, tmp_pat
 def test_example_2_end_to_end_with_real_page_savings(client, tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "check_pages", True)
     job = upload(client, SECOND, level="A", week="3")
-    assert job["state"] == "PREVIEW_PENDING"
-    client.post(f"/api/jobs/{job['id']}/chat", json={"message": CHAT})
-    done = client.post(f"/api/jobs/{job['id']}/preview/approve").json()
+    assert job["to_review"] is True
+    done = client.post(f"/api/jobs/{job['id']}/chat", json={"message": CHAT}).json()
     assert done["state"] == "OUTPUT_VALIDATED" and done["report"]["ok"]
     assert done["report"]["page_reduction"] >= 0.30
     header, footer = header_and_footer(client, done["downloads"]["docx"], tmp_path)

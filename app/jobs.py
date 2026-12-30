@@ -30,7 +30,7 @@ class State(str, Enum):
     FINGERPRINTED = "FINGERPRINTED"
     LAYOUT_WAITING = "LAYOUT_WAITING"  # another packet of the batch has the same new layout (app/batches.py)
     RULEBOOK_DRAFTING = "RULEBOOK_DRAFTING"
-    PREVIEW_PENDING = "PREVIEW_PENDING"
+    PREVIEW_PENDING = "PREVIEW_PENDING"  # this and the next: only in jobs of an earlier version of the app
     PREVIEW_APPROVED = "PREVIEW_APPROVED"
     TRANSFORMED = "TRANSFORMED"
     OUTPUT_VALIDATED = "OUTPUT_VALIDATED"
@@ -50,7 +50,7 @@ class Job:
     rulebook_version: int | None = None
     report: dict = field(default_factory=dict)  # the output validation result, for the API
     input_file: str | None = None               # name of the saved upload inside the job directory
-    draft: dict | None = None                   # a new plan while it is only being previewed (not stored yet)
+    draft: dict | None = None                   # a new layout until it is approved (not stored before that)
     rulebook_status: str | None = None          # "draft" until the user approves the real output, or rejects it
     chat: list[dict] = field(default_factory=list)  # [{"from": "user" | "system", "text": ...}]
     file_name: str | None = None                # the uploaded file's own name, for the week suggestion

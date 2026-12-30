@@ -22,6 +22,7 @@ def checks() -> dict[str, bool]:
     found = {
         "skin": settings.skin_path.exists(),
         "libreoffice": not settings.check_pages or shutil.which("soffice") is not None,
+        "page_pictures": not settings.check_pages or shutil.which("pdftoppm") is not None,
         "disk": _free() >= MIN_FREE,
     }
     if settings.backup_days:

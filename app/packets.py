@@ -9,14 +9,13 @@ from __future__ import annotations
 import sqlite3
 import time
 
-from app import batches, worker
+from app import batches, pages, worker
 from app.config import settings
 from app.db import connect
 from app.jobs import Job, State
 
 SHOWN = 50
-_STATUS = {
-    State.PREVIEW_PENDING: "Needs review",
+_STATUS = {  # with a new layout that is not approved yet, a converted packet is "Needs review"
     State.OUTPUT_VALIDATED: "Ready",
     State.DELIVERED: "Ready",
     State.FAILED: "Failed",
@@ -45,13 +44,26 @@ def is_listed(job_id: str, user_id: int | None) -> bool:
         return db.execute("SELECT 1 FROM packets WHERE job_id = ? AND user_id IS ?", (job_id, user_id)).fetchone() is not None
 
 
+def last_level(user_id: int | None) -> str | None:
+    """The level of the person's latest packet: often also the one of the next."""
+    with connect() as db:
+        row = db.execute("SELECT level FROM packets WHERE user_id IS ? ORDER BY created_at DESC LIMIT 1", (user_id,)).fetchone()
+    return row["level"] if row else None
+
+
+def _picture(job: Job, status: str) -> str | None:
+    """The address of the first page, for a card: as it was uploaded until its layout is approved."""
+    side = "after" if status == "Ready" else "before"
+    return f"/api/jobs/{job.id}/pages/{side}/1.jpg?size=small&v={job.result}" if pages.counts(job)[side] else None
+
+
 def _entry(row: sqlite3.Row, families: dict[str, list[Job]]) -> dict:
     """One line of a list. Reading it does not count as using the packet. `families` keeps the packets of
     each batch once they are read, for the next lines."""
     entry = {
         "id": row["job_id"], "file_name": row["file_name"], "level": row["level"], "subject": row["subject"],
         "week": row["week"], "created_at": row["created_at"], "batch": row["batch"],
-        "available": True, "working": None, "problem": None, "can_retry": False, "holds": 0,
+        "available": True, "working": None, "problem": None, "can_retry": False, "holds": 0, "picture": None,
     }
     try:
         job = worker.load(row["job_id"])
@@ -68,10 +80,11 @@ def _entry(row: sqlite3.Row, families: dict[str, list[Job]]) -> dict:
     if waits and (first := batches.leader(job, others)):
         return {**entry, "status": "Waiting for review", "problem": f"Same new layout as {first.file_name or 'another document'}."}
     holds = sum(o.state is State.LAYOUT_WAITING and o.layout == job.layout for o in others) if to_save else 0
+    status = "Needs review" if batches.has_layout_to_save(job) else _STATUS.get(job.state, "Not finished")
+    entry["picture"] = _picture(job, status)
     if holds:
         waiting = "the document that waits for it" if holds == 1 else f"the {holds} documents that wait for it"
-        return {**entry, "status": "Ready", "holds": holds, "problem": f"Save its layout to convert {waiting}."}
-    status = _STATUS.get(job.state, "Not finished")
+        return {**entry, "status": status, "holds": holds, "problem": f"Approve it to convert {waiting}."}
     left_alone = "The document it waited for is no longer being reviewed." if waits else None
     return {
         **entry, "status": status, "can_retry": status in ("Not finished", "Rejected"),

@@ -6,6 +6,8 @@ someone opens it here. SIGN_IN=0 switches accounts off, for use on your own comp
 
 from __future__ import annotations
 
+import re
+
 from fastapi import Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse, Response
@@ -13,9 +15,10 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from app import accounts
 from app.config import settings
 
-PUBLIC = {"/healthz", "/sign-in", "/api/sign-in"}
+PUBLIC = {"/healthz", "/sign-in", "/api/sign-in", "/brand/logo"}
 WITH_TEMPORARY_PASSWORD = {"/api/me", "/api/password", "/api/sign-out"}  # all it may be used for
 MAX_JSON_BYTES = 16 * 1024  # everything but an upload; a large body would keep the server busy just reading it
+DETAILS = re.compile(r"/api/jobs/[0-9a-f]{32}/details")
 PAGES = {"/", "/admin"}  # opened by a person, who is sent to the sign-in page instead of shown an error
 HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -43,6 +46,10 @@ def _bad_request(request: Request) -> Response | None:
         if size > limit_mb * 1024 * 1024:
             return JSONResponse(
                 {"detail": f"The file is too large. Documents can be up to {settings.max_upload_mb} MB."}, status_code=413)
+    elif DETAILS.fullmatch(request.url.path):  # may come with a watermark picture
+        if size > (settings.max_watermark_mb + 1) * 1024 * 1024:
+            return JSONResponse(
+                {"detail": f"The watermark image must be at most {settings.max_watermark_mb} MB."}, status_code=413)
     elif size > MAX_JSON_BYTES:
         return JSONResponse({"detail": "The request is too large."}, status_code=413)
     return None

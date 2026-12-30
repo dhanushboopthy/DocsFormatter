@@ -1,4 +1,4 @@
-"""Browser tests (piece 8b): the real server in a thread, driven by headless Chromium.
+"""Browser tests: the real server in a thread, driven by headless Chromium.
 
 Run with:  pytest -m browser
 Needs:     pip install playwright && PLAYWRIGHT_BROWSERS_PATH=./.browsers python -m playwright install chromium
@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from builders import png
 
-ROOT =Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parent.parent
 BROWSERS = ROOT / ".browsers"
 os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(BROWSERS))
 
@@ -30,357 +30,341 @@ pytestmark = [
     pytest.mark.skipif(not BROWSERS.exists(), reason="Chromium not installed in ./.browsers"),
 ]
 expect.set_options(timeout=8000)
-CONVERT = "#upload-form button[type=submit]"
 
 
-# The fixtures (server, browser, page) are in conftest.py.
+# The fixtures (server, browser, page, paged) are in conftest.py.
 
-def upload(page, path, level="D", week="1", subject=None):
-    page.set_input_files("input[name=file]", str(path))
-    page.click("#details-toggle")
-    page.select_option("#level", level)
-    if subject is not None:
-        page.fill("#subject", subject)
-    page.fill("input[name=week]", week)
-    page.click(CONVERT)
+def upload(page, path):
+    page.set_input_files("#file", str(path))
 
 
-def preview_text(page) -> str:
-    return page.frame_locator("#preview-frame iframe").locator("body").inner_text()
+def review(page):
+    """Upload a document with a new layout: its pages wait for an answer."""
+    upload(page, SECOND)
+    expect(page.locator("#step-review")).to_be_visible()
 
 
-def chat(page, message):
+def finished(page, path):
+    upload(page, path)
+    expect(page.locator("#step-output")).to_be_visible()
+
+
+def ask(page, message):
     page.fill("#chat-input", message)
     page.click("#chat-form button")
 
 
-def reach_preview(page):
-    upload(page, SECOND, level="A", week="3")
-    expect(page.locator("#step-preview")).to_be_visible()
+def view(page):
+    """The one view that is on screen."""
+    return page.evaluate("[...document.querySelectorAll('main > section')].filter((s) => !s.hidden).map((s) => s.id)")
 
 
-# ---- the page --------------------------------------------------------------------------------------
+def fits(page, *widths):
+    for width in widths or (1440, 1000, 375):
+        page.set_viewport_size({"width": width, "height": 800})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
 
-def test_page_loads_with_the_form_and_options(page):
+
+# ---- adding a document --------------------------------------------------------------------------------
+
+def test_the_page_asks_for_nothing_but_a_file(page):
     expect(page).to_have_title("Document Formatter")
-    assert page.locator("#level option").all_inner_texts() == ["K", "A", "B", "C", "D"]
-    expect(page.locator("#subject-options option")).to_have_count(1)
-    assert page.locator("#subject-options option").first.get_attribute("value") == "ELA"
-    expect(page.locator("#subject")).to_have_value("ELA")  # a text box, prefilled with the first suggestion
-    for step in ("#step-preview", "#step-chat", "#step-output"):
-        expect(page.locator(step)).to_be_hidden()
-    assert "Do not paste document text" in page.locator("#step-chat .hint").text_content()
+    expect(page.locator("#step-upload")).to_be_visible()
+    assert view(page) == ["step-upload"]
+    expect(page.locator("#no-packets")).to_be_visible()
+    assert page.locator("#step-upload input:not([type=file]):not([type=search]), #step-upload select").count() == 0
+    fits(page)
 
 
-def test_details_and_convert_are_hidden_until_a_file_is_chosen(page):
-    for hidden in ("#details-toggle", "#packet-details", CONVERT):
-        expect(page.locator(hidden)).to_be_hidden()
-
-
-def test_details_toggle_appears_after_a_file_and_opens_the_fields(page, tmp_path):
-    f = tmp_path / "packet.docx"
-    f.write_bytes(b"x")
-    page.set_input_files("input[name=file]", str(f))
-    toggle = page.locator("#details-toggle")
-    expect(toggle).to_be_visible()
-    expect(page.locator(CONVERT)).to_be_visible()  # beside the toggle, without opening it
-    expect(toggle).to_have_attribute("aria-expanded", "false")
-    expect(page.locator("#packet-details")).to_be_hidden()
-
-    toggle.click()
-    expect(toggle).to_have_attribute("aria-expanded", "true")
-    for shown in ("#level", "#subject", "input[name=week]"):
-        expect(page.locator(shown)).to_be_visible()
-
-    toggle.click()
-    expect(page.locator("#packet-details")).to_be_hidden()
-    expect(page.locator(CONVERT)).to_be_visible()
-
-
-def test_week_is_filled_in_from_the_file_name(page, old_sample, tmp_path):
-    week = page.locator("input[name=week]")
-    page.set_input_files("input[name=file]", str(old_sample))
-    expect(week).to_have_value("1")
-
-    page.click(CONVERT)  # details closed: the suggested week is used as is
-    expect(page.locator("#step-output")).to_be_visible()
-
-    other = tmp_path / "another.docx"
-    other.write_bytes(b"x")
-    page.set_input_files("input[name=file]", str(other))
-    expect(week).to_have_value("1")
-    page.set_input_files("input[name=file]", str(old_sample))
-    expect(week).to_have_value("2")
-
-
-def test_a_typed_subject_is_used_and_then_suggested(page, old_sample):
-    upload(page, old_sample, subject="Science")
-    expect(page.locator("#step-output")).to_be_visible()
-    expect(page.locator("#subject-options option[value='Science']")).to_have_count(1)
-
-
-def test_convert_with_an_empty_subject_opens_the_details_and_asks_for_it(page, tmp_path):
-    f = tmp_path / "packet.docx"
-    f.write_bytes(b"x")
-    page.set_input_files("input[name=file]", str(f))
-    page.click("#details-toggle")
-    page.fill("#subject", "")
-    page.click("#details-toggle")
-    page.click(CONVERT)
-    expect(page.locator("#packet-details")).to_be_visible()
-    expect(page.locator("#subject")).to_be_focused()
-    expect(page.locator("#upload-status")).to_contain_text("subject")
-    expect(page.locator("#step-output")).to_be_hidden()
-
-
-def test_convert_with_the_details_closed_and_no_week_opens_them(page, tmp_path):
-    f = tmp_path / "packet.docx"
-    f.write_bytes(b"x")
-    page.set_input_files("input[name=file]", str(f))
-    expect(page.locator("input[name=week]")).to_have_value("1")
-    page.click("#details-toggle")
-    page.fill("input[name=week]", "")
-    page.click("#details-toggle")
-    expect(page.locator("#packet-details")).to_be_hidden()
-    page.click(CONVERT)
-    expect(page.locator("#packet-details")).to_be_visible()
-    expect(page.locator("input[name=week]")).to_be_focused()
-    expect(page.locator("#upload-status")).to_contain_text("week")
-    expect(page.locator("#step-output")).to_be_hidden()
-
-
-def test_own_watermark_asks_for_a_picture_and_then_uses_it(page, old_sample, tmp_path):
-    page.set_input_files("input[name=file]", str(old_sample))
-    page.click("#details-toggle")
-    expect(page.locator("#watermark")).to_have_value("default")
-    expect(page.locator("#watermark-image-field")).to_be_hidden()
-    page.select_option("#watermark", "custom")
-    expect(page.locator("#watermark-image-field")).to_be_visible()
-    page.click(CONVERT)
-    expect(page.locator("#watermark-image")).to_be_focused()
-    expect(page.locator("#upload-status")).to_contain_text("watermark image")
-
-    picture = tmp_path / "mark.png"
-    picture.write_bytes(png(60, 30))
-    page.set_input_files("#watermark-image", str(picture))
-    page.click(CONVERT)
-    expect(page.locator("#step-output")).to_be_visible()
-    expect(page.locator("#validation")).to_contain_text("watermark are present")
-
-
-def test_no_watermark_is_named_in_the_result(page, old_sample):
-    page.set_input_files("input[name=file]", str(old_sample))
-    page.click("#details-toggle")
-    page.select_option("#watermark", "none")
-    page.click(CONVERT)
-    expect(page.locator("#validation")).to_contain_text("no watermark, as chosen")
-
-
-def test_a_file_that_is_not_docx_is_named_and_gets_no_toggle(page, tmp_path):
+def test_a_file_that_is_not_word_is_named(page, tmp_path):
     f = tmp_path / "Untitled.pdf"
     f.write_bytes(b"%PDF-1.4")
-    page.set_input_files("input[name=file]", str(f))
+    upload(page, f)
     status = page.locator("#upload-status")
-    expect(status).to_contain_text("Untitled.pdf")
-    expect(status).to_contain_text(".docx")
+    expect(status).to_have_text('"Untitled.pdf" is not a Word file. Please choose .docx files.')
     expect(status).to_have_class(re.compile("error"))
-    expect(page.locator("#details-toggle")).to_be_hidden()
-
-    docx = tmp_path / "packet.docx"
-    docx.write_bytes(b"x")
-    page.set_input_files("input[name=file]", str(docx))
-    expect(status).to_be_empty()
-    expect(page.locator("#details-toggle")).to_be_visible()
+    expect(page.locator("#step-upload")).to_be_visible()
 
 
-def test_a_file_kept_by_the_browser_on_reload_still_shows_the_toggle(browser, server, tmp_path):
-    """Firefox keeps a chosen file across a reload without firing `change`; the page must check it on load."""
-    f = tmp_path / "packet.docx"
-    f.write_bytes(b"x")
-    context = browser.new_context()
-    pg = context.new_page()
-    # Choose the file before app.js runs, as a restored form would, so no change event reaches it.
-    pg.route("**/static/app.js", lambda route: route.abort())
-    pg.goto(server)
-    pg.set_input_files("input[name=file]", str(f))
-    pg.unroute("**/static/app.js")
-    pg.add_script_tag(url="/static/app.js", type="module")
-    expect(pg.locator("#details-toggle")).to_be_visible()
-    context.close()
-
-
-def test_clearing_the_file_hides_the_details_again(page, tmp_path):
-    f = tmp_path / "packet.docx"
-    f.write_bytes(b"x")
-    page.set_input_files("input[name=file]", str(f))
-    page.click("#details-toggle")
-    page.set_input_files("input[name=file]", [])
-    for hidden in ("#details-toggle", "#packet-details", CONVERT):
-        expect(page.locator(hidden)).to_be_hidden()
-
-
-def test_form_errors_are_shown_inline(page, old_sample):
-    upload(page, old_sample, week="99")
-    status = page.locator("#upload-status")
-    expect(status).to_contain_text("Week must be a number")
-    expect(status).to_have_class(re.compile("error"))
-    expect(page.locator("#step-output")).to_be_hidden()
-
-
-def test_a_bad_file_is_explained(page, tmp_path):
+def test_a_bad_file_is_explained_and_not_listed(page, tmp_path):
     bad = tmp_path / "x.docx"
     bad.write_text("just text")
     upload(page, bad)
     expect(page.locator("#upload-status")).to_contain_text("not a valid Word file")
+    expect(page.locator("#step-upload")).to_be_visible()
+    expect(page.locator("#packet-list li")).to_have_count(0)
 
 
-def test_a_packet_with_something_that_cannot_be_kept_says_what(page, make_docx):
+def test_a_document_with_something_that_cannot_be_kept_says_what(page, make_docx):
     body = ('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Word</w:t>'
             '</w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p></w:body></w:document>')
     upload(page, make_docx("note.docx", parts={"word/document.xml": body}))
     expect(page.locator("#upload-status")).to_contain_text("1 footnote or endnote that is not in the file, which the app cannot keep yet")
-    expect(page.locator("#packet-list li")).to_have_count(0)
 
 
-# ---- known layout ----------------------------------------------------------------------------------
+def test_a_file_can_be_dropped_anywhere_on_the_page(page):
+    page.evaluate("""async () => {
+      const files = new DataTransfer();
+      files.items.add(new File(["just text"], "dropped.docx"));
+      document.querySelector("#my-packets").dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: files }));
+    }""")
+    expect(page.locator("#upload-status")).to_contain_text("not a valid Word file")
 
-def test_known_layout_goes_straight_to_the_result(page, old_sample):
-    upload(page, old_sample)
-    expect(page.locator("#step-output")).to_be_visible()
-    expect(page.locator("#step-preview")).to_be_hidden()
-    expect(page.locator("#approve-output")).to_be_hidden()
-    expect(page.locator("#validation")).to_contain_text("All checks passed")
-    expect(page.locator("#download-docx")).to_have_attribute("href", re.compile(r"/api/jobs/[0-9a-f]{32}/output\.docx$"))
+
+def test_the_same_file_can_be_chosen_twice(page, old_sample):
+    finished(page, old_sample)
+    page.click("#start-over")
+    finished(page, old_sample)
+    page.click("#start-over")
+    expect(page.locator("#packet-list li")).to_have_count(2)
+
+
+# ---- a known layout: straight to the finished document -----------------------------------------------------
+
+def test_a_known_layout_goes_straight_to_the_finished_pages(page, old_sample, paged):
+    finished(page, old_sample)
+    assert view(page) == ["step-output"]
+    expect(page.locator("#ready-title")).to_have_text("Your document is ready")
+    expect(page.locator("#pages img")).to_have_count(2)
+    page.wait_for_function("(() => { const i = document.querySelector('#pages img'); return i.complete && i.naturalWidth > 1000; })()")
     with page.expect_download() as d:
-        page.click("#download-docx")
-    assert open(d.value.path(), "rb").read(2) == b"PK"
+        page.click("#download")
+    assert open(d.value.path(), "rb").read(2) == b"PK" and d.value.suggested_filename.endswith(".docx")
+    expect(page.locator("#download-text")).to_have_text("Download started")
+    expect(page.locator("#download-text")).to_have_text("Download Word")
 
 
-# ---- unknown layout: preview, chat, approve ----------------------------------------------------------
-
-def test_unknown_layout_shows_a_structure_only_preview(page):
-    reach_preview(page)
-    expect(page.locator("#step-output")).to_be_hidden()
-    expect(page.locator("#step-chat")).to_be_visible()
-    text = preview_text(page)
-    assert "Structure preview" in text and "Table 5x3" in text
-    assert "joyful" not in text.lower() and "suffix" not in text.lower().replace("suffixes:", "")
-    assert "Level A" in text and "Week 3" in text
+def test_the_pdf_can_be_chosen(page, old_sample, paged):
+    finished(page, old_sample)
+    page.check("[name=kind][value=pdf]", force=True)
+    expect(page.locator("#download-text")).to_have_text("Download PDF")
+    with page.expect_download() as d:
+        page.click("#download")
+    assert open(d.value.path(), "rb").read(4) == b"%PDF"
 
 
-def test_chat_revises_and_the_preview_updates(page):
-    reach_preview(page)
-    chat(page, "use 4 columns for the word list")
-    expect(page.locator("#chat-log li")).to_have_count(2)
-    assert page.locator("#chat-log li").first.inner_text() == "use 4 columns for the word list"
-    expect(page.locator("#chat-log li").nth(1)).to_contain_text("version 2")
-    expect(page.frame_locator("#preview-frame iframe").locator("body")).to_contain_text("4 columns")
+def test_without_page_pictures_the_document_can_still_be_used(page, old_sample):
+    """Page checks are off, for example on a computer without LibreOffice."""
+    finished(page, old_sample)
+    expect(page.locator("#pages")).to_contain_text("cannot be shown here")
+    expect(page.locator("#file-type")).to_be_hidden()  # there is no PDF
+    page.click("#start-over")
+    review(page)
+    with page.expect_download():
+        page.click("#after-pages a")
 
 
-def test_a_refused_chat_message_is_explained_and_not_logged(page):
-    reach_preview(page)
-    chat(page, "make it prettier")
+def test_no_technical_details_are_shown(page, old_sample, paged):
+    finished(page, old_sample)
+    for where in ("finished", "review", "list"):
+        said = page.evaluate("document.body.innerText").lower()
+        for word in ("version", "check", "valid", "structure", "report", "%", "packet", "rulebook"):
+            assert word not in said, (where, word)
+        page.click("#start-over") if where != "list" else None
+        if where == "finished":
+            review(page)
+
+
+def test_what_a_person_must_look_at_is_said(page, old_sample, monkeypatch):
+    from app import pipeline
+
+    real, check = pipeline.validate_output, "There is 1 floating text box or shape. Please look at it."
+
+    def with_note(*args, **kwargs):
+        report = real(*args, **kwargs)
+        report.adjusted.append("1 picture was made smaller.")
+        report.warnings.append(check)
+        return report
+
+    monkeypatch.setattr(pipeline, "validate_output", with_note)
+    finished(page, old_sample)
+    expect(page.locator("#output-notes li")).to_have_text([check])  # not what needs no action
+    page.click("#start-over")
+    review(page)
+    expect(page.locator("#review-notes li")).to_have_text([check])
+
+
+# ---- a new layout: compare, change, approve ------------------------------------------------------------------
+
+def test_a_new_layout_shows_the_pages_before_and_after(page, paged):
+    review(page)
+    assert view(page) == ["step-review"]
+    expect(page.locator("#before-pages img")).to_have_count(3)
+    expect(page.locator("#after-pages img")).to_have_count(2)
+    expect(page.locator("#before-count")).to_have_text("3 pages")
+    before, after = page.locator("#before-pages").bounding_box(), page.locator("#after-pages").bounding_box()
+    assert before["x"] + before["width"] <= after["x"] and before["y"] == after["y"]  # side by side
+    fits(page)
+    box = page.locator("#chat-form").bounding_box()
+    assert box["y"] + box["height"] <= 800  # the box and the pages are on one screen, on a phone too
+
+
+def test_the_two_sides_scroll_together(page, paged):
+    review(page)
+    at = "(() => {{ const e = document.querySelector('{}').parentElement; return e.scrollTop / (e.scrollHeight - e.clientHeight); }})()"
+    page.evaluate("(() => { const e = document.querySelector('#before-pages').parentElement; e.scrollTop = (e.scrollHeight - e.clientHeight) / 2; })()")
+    page.wait_for_function(f"Math.abs({at.format('#after-pages')} - 0.5) < 0.02")
+    page.wait_for_timeout(250)
+    page.evaluate("(() => { const e = document.querySelector('#after-pages').parentElement; e.scrollTop = e.scrollHeight; })()")
+    page.wait_for_function(f"{at.format('#before-pages')} > 0.99")
+
+
+def test_asking_for_a_change_shows_new_pages(page, paged):
+    review(page)
+    first = page.locator("#after-pages img").first.get_attribute("src")
+    paged.after = 1
+    ask(page, "use 3 columns")
+    expect(page.locator("#chat-note")).to_have_text(re.compile(r"^Done\. Now: .*3 columns"))
+    expect(page.locator("#after-pages img")).to_have_count(1)
+    assert page.locator("#after-pages img").first.get_attribute("src") != first
+    expect(page.locator("#chat-input")).to_have_value("")
+    expect(page.locator("#chat-input")).to_be_focused()
+    expect(page.locator("#step-review")).to_be_visible()  # still to be approved
+
+
+def test_a_change_that_is_not_understood_is_explained_beside_the_box(page):
+    review(page)
+    ask(page, "make it prettier")
     expect(page.locator("#chat-error")).to_contain_text("columns")
-    expect(page.locator("#chat-log li")).to_have_count(0)
+    expect(page.locator("#chat-input")).to_have_value("make it prettier")  # to be put in other words
+    expect(page.locator("#chat-note")).to_be_empty()
+    ask(page, "  ")
+    expect(page.locator("#chat-error")).to_contain_text("write what should be different")
 
 
-def test_approving_the_preview_shows_the_result_and_the_save_button(page):
-    reach_preview(page)
-    page.click("#approve-preview")
-    expect(page.locator("#step-output")).to_be_visible()
-    expect(page.locator("#step-preview")).to_be_hidden()
-    expect(page.locator("#approve-output")).to_be_visible()
-    expect(page.locator("#step-chat")).to_be_visible()  # feedback on the real output is still possible
-    expect(page.locator("#download-docx")).to_have_attribute("href", re.compile(r"output\.docx$"))
-
-
-def test_chat_on_the_real_output_reconverts(page):
-    reach_preview(page)
-    page.click("#approve-preview")
-    expect(page.locator("#step-output")).to_be_visible()
-    chat(page, "use 3 columns")
-    expect(page.locator("#chat-log li").nth(1)).to_contain_text("version 2")
-    expect(page.locator("#validation")).to_contain_text("All checks passed")
-
-
-def test_approving_the_output_saves_the_layout(page):
-    reach_preview(page)
-    page.click("#approve-preview")
+def test_approving_leads_to_the_download_and_is_remembered(page):
+    review(page)
     page.click("#approve-output")
-    expect(page.locator("#saved-note")).to_contain_text("layout is saved")
-    expect(page.locator("#approve-output")).to_be_hidden()
+    expect(page.locator("#step-output")).to_be_visible()
+    expect(page.locator("#upload-status")).to_contain_text("without a review from now on")
+    page.click("#start-over")
+    expect(page.locator("#packet-list li")).to_contain_text("Ready")
+    finished(page, SECOND)  # the same layout: no review
 
 
-def test_rejecting_the_plan_keeps_the_packet_to_plan_again(page):
-    reach_preview(page)
-    page.click("#reject-preview")
-    expect(page.locator("#upload-status")).to_contain_text("You rejected this layout")
-    expect(page.locator("#upload-status")).not_to_have_class(re.compile("error"))
-    expect(page.locator("#step-preview")).to_be_hidden()
-    expect(page.locator("#step-chat")).to_be_hidden()
-    page.reload()  # a refresh comes back to it
-    page.get_by_role("button", name="Plan it again").click()
-    expect(page.locator("#step-preview")).to_be_visible()
-    expect(page.locator("#upload-status")).to_be_empty()
-
-
-def test_rejecting_the_result_asks_first(page):
-    reach_preview(page)
-    page.click("#approve-preview")
+def test_rejecting_asks_first_and_the_document_can_be_tried_again(page):
+    review(page)
     page.once("dialog", lambda d: d.dismiss())
     page.click("#reject-output")
-    expect(page.locator("#step-output")).to_be_visible()
+    expect(page.locator("#step-review")).to_be_visible()
     page.once("dialog", lambda d: d.accept())
     page.click("#reject-output")
-    expect(page.locator("#upload-status")).to_contain_text("You rejected this layout")
-    expect(page.locator("#step-output")).to_be_hidden()
-    page.click("#start-over")
-    expect(page.locator("#packet-list li")).to_contain_text("Rejected")
-    expect(page.locator("#retry")).to_be_hidden()
+    expect(page.locator("#problem-title")).to_have_text("You rejected this document")
+    page.reload()  # a refresh comes back to it
+    page.click("#retry")
+    expect(page.locator("#step-review")).to_be_visible()
+    page.once("dialog", lambda d: d.accept())
+    page.click("#reject-output")
+    page.click("#problem-back")
+    card = page.locator("#packet-list li")
+    expect(card).to_contain_text("Rejected")
+    card.get_by_role("button", name="Try again").click()
+    expect(page.locator("#step-review")).to_be_visible()
 
 
-def test_the_same_layout_next_time_skips_the_preview(page, server):
-    reach_preview(page)
-    page.click("#approve-preview")
-    page.click("#approve-output")
-    expect(page.locator("#saved-note")).to_be_visible()
-    page.goto(server)
-    upload(page, SECOND, level="B", week="4")
-    expect(page.locator("#step-output")).to_be_visible()
-    expect(page.locator("#step-preview")).to_be_hidden()
-    expect(page.locator("#approve-output")).to_be_hidden()
+# ---- changes on the finished document ---------------------------------------------------------------------------
 
+def test_the_watermark_is_changed_on_the_finished_document(page, old_sample, tmp_path, paged):
+    finished(page, old_sample)
+    chosen = page.locator("[name=watermark]:checked")
+    expect(chosen).to_have_value("default")
+    first = page.locator("#pages img").first.get_attribute("src")
+    page.check("[name=watermark][value=none]", force=True)
+    expect(page.locator("#pages img").first).not_to_have_attribute("src", first)
+    expect(page.locator("#ready-title")).to_have_text("Your document is ready")
+    expect(chosen).to_have_value("none")
 
-# ---- finding your way around ---------------------------------------------------------------------------
-
-def test_the_values_in_use_are_visible_while_the_details_are_folded(page, old_sample):
-    page.set_input_files("input[name=file]", str(old_sample))
-    summary = page.locator("#details-summary")
-    expect(summary).to_have_text("Level K, ELA, Week 1, default watermark")
-    page.click("#details-toggle")
-    page.select_option("#level", "C")
-    page.select_option("#watermark", "none")
-    expect(summary).to_have_text("Level C, ELA, Week 1, no watermark")
-
-
-def test_the_level_is_kept_for_the_next_packet(page, old_sample):
-    upload(page, old_sample, level="D")
-    expect(page.locator("#step-output")).to_be_visible()
-    page.click("#start-over")
-    expect(page.locator("#step-upload")).to_be_visible()
-    expect(page.locator("#step-output")).to_be_hidden()
-    expect(page.locator("#upload-actions")).to_be_hidden()  # no file chosen any more
-    expect(page.locator("#level")).to_have_value("D")
-
-
-def test_a_refresh_returns_to_the_same_packet(page):
-    reach_preview(page)
+    picture = tmp_path / "mark.png"
+    picture.write_bytes(png(60, 30))
+    with page.expect_file_chooser() as chooser:
+        page.locator("[name=watermark][value=custom]").click(force=True)
+    chooser.value.set_files(str(picture))
+    expect(page.locator("#other-image")).to_be_visible()  # to use another one
+    expect(page.locator("#other-image")).to_be_enabled()
     page.reload()
-    expect(page.locator("#step-preview")).to_be_visible()
-    expect(page.locator("#step-upload")).to_be_hidden()
+    expect(chosen).to_have_value("custom")
+    fits(page)
 
 
-def test_a_link_to_a_deleted_packet_is_explained(page, server):
+def test_a_wrong_watermark_picture_is_explained_and_nothing_changes(page, old_sample, tmp_path):
+    finished(page, old_sample)
+    wrong = tmp_path / "mark.png"
+    wrong.write_bytes(b"GIF89a")
+    page.set_input_files("#watermark-image", str(wrong))
+    expect(page.locator("#upload-status")).to_contain_text("PNG or JPEG")
+    expect(page.locator("[name=watermark]:checked")).to_have_value("default")
+    expect(page.locator("#ready-title")).to_have_text("Your document is ready")
+    expect(page.locator("#download")).to_be_enabled()
+
+
+def test_the_page_header_can_be_corrected(page, old_sample):
+    finished(page, old_sample)
+    expect(page.locator("#header-form")).to_be_hidden()
+    expect(page.locator("#header-now")).to_have_text("Level K, ELA, Week 1")
+    page.click("#header-values summary")
+    page.select_option("#level", "D")
+    page.fill("#subject", "Science")
+    page.fill("#week", "12")
+    page.click("#header-form button")
+    expect(page.locator("#header-now")).to_have_text("Level D, Science, Week 12")
+    for field, value, said in (("#subject", "", "enter a subject"), ("#week", "", "enter the week"), ("#week", "99", "Week must be a number")):
+        page.fill(field, value)
+        page.click("#header-form button")
+        expect(page.locator("#upload-status")).to_contain_text(said)
+        page.fill("#subject", "Science")
+    expect(page.locator("#header-now")).to_have_text("Level D, Science, Week 12")
+
+
+# ---- finding your way around ---------------------------------------------------------------------------------------
+
+def test_documents_are_found_by_name_and_state(page, old_sample, tmp_path):
+    finished(page, shutil.copy(old_sample, tmp_path / "Prefixes and Suffixes.docx"))
+    page.click("#start-over")
+    review(page)
+    page.click("#start-over")
+    cards = page.locator("#packet-list li:visible")
+    expect(cards).to_have_count(2)
+    expect(cards.first.locator("b")).to_have_text("second_example_suffixes")  # the newest first, without ".docx"
+    filters = page.locator("#filters")
+    filters.get_by_role("button", name="Ready").click()
+    expect(cards).to_have_count(1)
+    expect(cards).to_contain_text("Prefixes and Suffixes")
+    filters.get_by_role("button", name="Needs review").click()
+    expect(cards).to_contain_text("second_example")
+    filters.get_by_role("button", name="All").click()
+    page.fill("#find", " PREFIXES ")
+    expect(cards).to_have_count(1)
+    page.fill("#find", "zzz")
+    expect(page.locator("#no-match")).to_be_visible()
+    fits(page)
+
+
+def test_another_document_is_opened_from_the_name(page, old_sample, tmp_path):
+    finished(page, shutil.copy(old_sample, tmp_path / "First one.docx"))
+    page.click("#start-over")
+    review(page)
+    page.click("#switch summary")
+    items = page.locator("#switch-list a")
+    expect(items).to_have_count(2)
+    expect(items.first).to_have_attribute("aria-current", "true")
+    page.keyboard.press("Escape")
+    expect(items.first).to_be_hidden()
+    page.click("#switch summary")
+    items.filter(has_text="First one").click()
+    expect(page.locator("#step-output")).to_be_visible()
+    expect(page.locator("#doc-name")).to_have_text("First one")
+    page.go_back()
+    expect(page.locator("#step-review")).to_be_visible()
+
+
+def test_a_refresh_returns_to_the_same_document(page):
+    review(page)
+    page.reload()
+    expect(page.locator("#step-review")).to_be_visible()
+    assert view(page) == ["step-review"]
+
+
+def test_a_link_to_a_deleted_document_is_explained(page, server):
     page.goto(f"{server}/#{'0' * 32}")
     page.reload()
     expect(page.locator("#upload-status")).to_contain_text("no longer on the server")
@@ -403,36 +387,45 @@ def held(monkeypatch):
     go.set()
 
 
-def test_a_refresh_during_the_first_conversion_waits_for_the_result(page, old_sample, held):
+def test_the_work_is_shown_and_a_refresh_waits_for_the_result(page, old_sample, held):
+    upload(page, old_sample)
+    expect(page.locator("#working-title")).to_have_text("Formatting your document")
+    page.wait_for_function("location.hash.length > 30")
+    fits(page)
+    page.reload()
+    expect(page.locator("#step-working")).to_be_visible()
+    held.set()
+    expect(page.locator("#step-output")).to_be_visible()
+
+
+def test_nothing_can_be_pressed_during_a_change_and_a_refresh_waits_for_it(page, held):
+    held.set()
+    review(page)
+    held.clear()
+    ask(page, "use 3 columns")
+    expect(page.locator("#chat-note")).to_have_text("Updating the pages.")
+    for control in ("#approve-output", "#reject-output", "#chat-input"):
+        expect(page.locator(control)).to_be_disabled()
+    page.reload()
+    expect(page.locator("#step-working")).to_be_visible()
+    held.set()
+    expect(page.locator("#chat-note")).to_contain_text("3 columns")
+    expect(page.locator("#approve-output")).to_be_enabled()
+
+
+def test_the_list_follows_a_document_that_was_left_behind(page, old_sample, held):
     upload(page, old_sample)
     page.wait_for_function("location.hash.length > 30")
-    page.reload()
-    expect(page.locator("#upload-status")).to_contain_text("still being converted")
-    expect(page.locator("#step-upload")).to_be_hidden()
+    page.click("#start-over")
+    card = page.locator("#packet-list li")
+    expect(card).to_contain_text("Formatting")
     held.set()
-    expect(page.locator("#step-output")).to_be_visible()
+    expect(card).to_contain_text("Ready")
+    assert view(page) == ["step-upload"]  # it does not take over the screen
 
 
-def test_a_refresh_after_approving_or_feedback_waits_for_the_result(page, held):
-    reach_preview(page)
-    page.click("#approve-preview")
-    expect(page.locator("#upload-status")).to_contain_text("Converting")
-    page.reload()
-    expect(page.locator("#upload-status")).to_contain_text("still being converted")
-    held.set()
-    expect(page.locator("#step-output")).to_be_visible()
-
-    held.clear()
-    chat(page, "use 3 columns")
-    expect(page.locator("#upload-status")).to_contain_text("Updating")
-    page.reload()
-    expect(page.locator("#upload-status")).to_contain_text("still being converted")
-    held.set()
-    expect(page.locator("#chat-log li").nth(1)).to_contain_text("version 2")
-
-
-def test_a_server_error_on_refresh_keeps_the_link_to_the_packet(page):
-    reach_preview(page)
+def test_a_server_error_on_refresh_keeps_the_link_to_the_document(page):
+    review(page)
     link = page.evaluate("location.hash")
     page.route("**/api/jobs/*", lambda r: r.fulfill(status=500, json={"detail": "Something went wrong on the server."}))
     page.reload()
@@ -440,178 +433,66 @@ def test_a_server_error_on_refresh_keeps_the_link_to_the_packet(page):
     assert page.evaluate("location.hash") == link
     page.unroute("**/api/jobs/*")
     page.reload()
-    expect(page.locator("#step-preview")).to_be_visible()
+    expect(page.locator("#step-review")).to_be_visible()
 
 
-def test_a_start_up_error_is_not_wiped_when_the_page_finishes_loading(page, server):
-    page.goto(f"{server}/#{'0' * 32}")
-    page.reload()
-    expect(page.locator("#upload-status")).to_contain_text("no longer on the server")
-    page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow'))")
-    expect(page.locator("#upload-status")).to_contain_text("no longer on the server")
-
-
-def test_downloading_a_deleted_packet_is_explained_in_the_page(page, old_sample):
+def test_downloading_a_deleted_document_is_explained_in_the_page(page, old_sample):
     from app.config import settings
 
-    upload(page, old_sample)
-    expect(page.locator("#step-output")).to_be_visible()
+    finished(page, old_sample)
     shutil.rmtree(settings.jobs_dir / page.evaluate("location.hash.slice(1)"))
-    page.click("#download-docx")
+    page.click("#download")
     expect(page.locator("#upload-status")).to_contain_text("no longer on the server")
 
 
-def test_downloading_while_the_packet_is_being_updated_is_explained(page, held):
-    held.set()
-    reach_preview(page)
-    page.click("#approve-preview")
-    expect(page.locator("#step-output")).to_be_visible()
-    held.clear()
-    chat(page, "use 3 columns")
-    expect(page.locator("#upload-status")).to_contain_text("Updating")
-    page.click("#download-docx")
-    expect(page.locator("#upload-status")).to_contain_text("being updated")
+# ---- when it goes wrong ------------------------------------------------------------------------------------------------
 
-
-def test_one_step_is_shown_at_a_time(page):
-    current = page.locator(".steps [aria-current=step]")
-    expect(current).to_have_text("Upload")
-    reach_preview(page)
-    expect(current).to_have_text("Review layout")
-    expect(page.locator("#step-upload")).to_be_hidden()
-    page.click("#approve-preview")
-    expect(page.locator("#step-output")).to_be_visible()
-    expect(current).to_have_text("Download")
-
-
-def test_page_counts_and_the_pdf_are_shown_with_the_result(page, old_sample, monkeypatch):
-    """LibreOffice is off in these tests, so its page counts and PDF are stood in for."""
-    from app import pipeline
-
-    real = pipeline.validate_output
-
-    def with_pages(input_docx, output_docx, edits, rulebook, form, work_dir, **kwargs):
-        report = real(input_docx, output_docx, edits, rulebook, form, work_dir, **kwargs)
-        report.old_pages, report.new_pages, report.page_reduction = 14, 7, 0.5
-        (work_dir / "new").mkdir(parents=True)
-        (work_dir / "new" / "new.pdf").write_bytes(b"%PDF-1.4")
-        return report
-
-    monkeypatch.setattr(pipeline, "validate_output", with_pages)
-    upload(page, old_sample)
-    expect(page.locator("#pages-old-text")).to_have_text("14 pages")
-    expect(page.locator("#pages-new-text")).to_have_text("7 pages")
-    expect(page.locator("#pages-old i")).to_have_count(14)  # one sheet for each page
-    expect(page.locator("#pages-new i")).to_have_count(7)
-    expect(page.locator("#pages-note")).to_contain_text("50% fewer pages")
-    expect(page.locator("#pdf-frame iframe")).to_have_attribute("src", re.compile(r"output\.pdf$"))
-    expect(page.locator("#view-pdf")).to_be_visible()
-
-
-@pytest.mark.parametrize("before, after, sheets, note", [
-    (28, 15, (28, 15), None), (29, 15, (15, 8), "Each sheet stands for 2 pages."),
-    (100, 52, (20, 11), "Each sheet stands for 5 pages."), (3000, 1, (28, 1), "Each sheet stands for 108 pages."),
-])
-def test_a_long_document_is_drawn_with_fewer_sheets_and_says_so(before, after, sheets, note, page, old_sample, monkeypatch):
-    from app import pipeline
-
-    real = pipeline.validate_output
-
-    def with_pages(*args, **kwargs):
-        report = real(*args, **kwargs)
-        report.old_pages, report.new_pages, report.page_reduction = before, after, 1 - after / before
-        return report
-
-    monkeypatch.setattr(pipeline, "validate_output", with_pages)
-    upload(page, old_sample)
-    expect(page.locator("#pages-old-text")).to_have_text(f"{before} pages")  # the number is always exact
-    expect(page.locator("#pages-old i")).to_have_count(sheets[0])
-    expect(page.locator("#pages-new i")).to_have_count(sheets[1])
-    if note:
-        expect(page.locator("#pages-note")).to_contain_text(note)
-    else:
-        expect(page.locator("#pages-note")).not_to_contain_text("stands for")
-    for width in (1200, 375):
-        page.set_viewport_size({"width": width, "height": 800})
-        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-
-
-def test_the_result_page_shows_nothing_that_needs_no_action(page, old_sample, monkeypatch):
-    """A longer document and what was made to fit are in the report; what must be looked at is a neutral note."""
-    from app import pipeline
-
-    real, check = pipeline.validate_output, "There is 1 floating text box or shape. Please check it."
-
-    def longer(*args, **kwargs):
-        report = real(*args, **kwargs)
-        report.old_pages, report.new_pages, report.page_reduction = 41, 48, 1 - 48 / 41
-        report.adjusted.append("1 picture was made smaller.")
-        report.warnings.append(check)
-        return report
-
-    monkeypatch.setattr(pipeline, "validate_output", longer)
-    upload(page, old_sample)
-    expect(page.locator("#result-name")).to_contain_text("48 pages")
-    expect(page.locator("#pages")).to_be_hidden()
-    expect(page.locator("#validation li")).to_have_count(2)
-    expect(page.locator("#validation li.note")).to_have_text(check)
-    shown = page.evaluate("document.body.innerText")
-    assert "41" not in shown and "target" not in shown and "smaller" not in shown and "%" not in shown
-    with page.expect_download() as found:
-        page.click("#download-report")
-    report = Path(found.value.path()).read_text()
-    assert "41 before, 48 after" in report and "1 picture was made smaller." in report and "target" not in report
-
-
-def test_the_report_can_be_downloaded_with_the_result(page, old_sample):
-    upload(page, old_sample)
-    expect(page.locator("#step-output")).to_be_visible()
-    with page.expect_download() as found:
-        page.click("#download-report")
-    assert found.value.suggested_filename.endswith("- Validation report.html")
-    expect(page.locator("#failed-report")).to_be_hidden()
-    for width in (1200, 375):
-        page.set_viewport_size({"width": width, "height": 800})
-        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-
-    report = page.context.new_page()  # as it looks when opened from the downloads folder
-    report.set_content(Path(found.value.path()).read_text())
-    expect(report.locator(".result")).to_have_text("All checks passed.")
-    for width in (1200, 375):
-        report.set_viewport_size({"width": width, "height": 800})
-        assert report.evaluate("document.documentElement.scrollWidth <= innerWidth")
-
-
-def test_a_failed_packet_offers_its_report_until_the_next_one(page, old_sample, monkeypatch):
+def test_a_failed_document_says_why_and_offers_its_report(page, old_sample, monkeypatch):
     from app import pipeline
     from app.validate_out import OutputReport
 
     monkeypatch.setattr(pipeline, "validate_output", lambda *a, **k: OutputReport(ok=False, errors=["Two tables are missing"]))
     upload(page, old_sample)
-    expect(page.locator("#upload-status")).to_contain_text("Two tables are missing")
+    expect(page.locator("#problem-title")).to_have_text("This document could not be formatted")
+    expect(page.locator("#problem-text")).to_contain_text("Two tables are missing")
+    expect(page.locator("#retry")).to_be_hidden()
     with page.expect_download() as found:
-        page.locator("#failed-report a").click()
-    assert "Two tables are missing" in Path(found.value.path()).read_text()
-    page.set_input_files("input[name=file]", str(SECOND))
-    expect(page.locator("#failed-report")).to_be_hidden()
+        page.click("#failed-report")
+    report = Path(found.value.path()).read_text()
+    assert "Two tables are missing" in report
+    fits(page)
+    page.click("#problem-back")
+    expect(page.locator("#packet-list li")).to_contain_text("Not formatted")
+
+    shown = page.context.new_page()  # the report as it looks when opened from the downloads folder
+    shown.set_content(report)
+    fits(shown, 1200, 375)
 
 
-# ---- progress and failure ----------------------------------------------------------------------------
+def test_a_failed_change_leaves_the_finished_document(page, old_sample, monkeypatch):
+    from app import pipeline
+    from app.validate_out import OutputReport
 
-def test_progress_is_shown_while_working(page, old_sample):
+    finished(page, old_sample)
+    monkeypatch.setattr(pipeline, "validate_output", lambda *a, **k: OutputReport(ok=False, errors=["broken"]))
+    page.check("[name=watermark][value=none]", force=True)
+    expect(page.locator("#upload-status")).to_contain_text("as it was before")
+    expect(page.locator("[name=watermark]:checked")).to_have_value("default")
+    expect(page.locator("#step-output")).to_be_visible()
+
+
+def test_the_upload_is_shown_while_it_is_sent(page, old_sample):
     def slow(route):
         time.sleep(0.8)
         route.continue_()
 
     page.route("**/api/jobs", slow)
     upload(page, old_sample)
-    expect(page.locator("#upload-status")).to_contain_text("Uploading")
-    expect(page.locator(CONVERT)).to_be_disabled()
+    expect(page.locator("#working-text")).to_contain_text("Uploading")
     expect(page.locator("#step-output")).to_be_visible()
-    expect(page.locator(CONVERT)).to_be_enabled()
 
 
-def test_ai_failure_offers_try_again(page, monkeypatch):
+def test_a_failed_plan_offers_try_again(page, monkeypatch):
     calls = {"n": 0}
 
     def flaky(meta):
@@ -621,9 +502,7 @@ def test_ai_failure_offers_try_again(page, monkeypatch):
         return real_draft(meta)
 
     monkeypatch.setattr("app.pipeline.draft_rulebook", flaky)
-    upload(page, SECOND, level="A", week="3")
-    expect(page.locator("#upload-status")).to_contain_text("timed out")
-    expect(page.locator("#retry")).to_be_visible()
+    upload(page, SECOND)
+    expect(page.locator("#problem-text")).to_contain_text("timed out")
     page.click("#retry")
-    expect(page.locator("#step-preview")).to_be_visible()
-    expect(page.locator("#retry")).to_be_hidden()
+    expect(page.locator("#step-review")).to_be_visible()

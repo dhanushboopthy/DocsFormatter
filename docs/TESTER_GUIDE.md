@@ -17,26 +17,23 @@ easy to remember. You are signed out after 2 hours without using the app. Forgot
 
 You see only your own documents. Other testers do not see them.
 
-## 2. Convert a document
+## 2. Format a document
 
-1. Drop a Word file (`.docx`) on the page. Your original is never changed.
-2. Open **Document details** and check the **level**, **subject** and **week**. They are printed in the header and
-   footer.
-3. Click **Convert**. This can take up to a minute.
-4. Click **Download Word file**.
+1. Drop a Word file (`.docx`) on the page. Your original is never changed. This can take up to a minute.
+2. **"Your document is ready"** shows the finished pages. Choose the watermark and Word or PDF, then **Download**.
+3. Look at the **level**, **subject** and **week** at the top and bottom of the pages. If one is wrong, open
+   **Page header** beside the pages and correct it. A file name such as `Level C Week 12.docx` sets them by itself.
 
-Up to 30 documents can go together. They share the level and subject, and each has its own week.
+Up to 30 documents can go together.
 
-**"Review the new layout."** The app has not seen a document built like this one. It shows a plan of boxes, without
-your text.
+**"Compare the pages, then approve."** The app has not seen a document built like this one. It shows your original on
+the left and the finished pages on the right.
 
-- **Approve and convert** makes the Word file. If the result is good, click **Save this layout**: from then on,
-  documents built the same way convert without this question, **for everybody**.
-- **Ask for a change** describes what you want instead, such as `use 3 columns`, `text 14 pt`,
-  `narrow margins`, `more space between lines` or `keep the word Directions`. Do not paste text from the document.
+- **Approve** if they are good: from then on, documents built the same way are formatted without this question, **for
+  everybody**.
+- **Something to change?** Write what you want instead, such as `use 3 columns`, `text 14 pt`, `narrow margins`,
+  `more space between lines` or `keep the word Directions`. Do not paste text from the document.
 - **Reject** if it is not usable. Nothing is saved.
-
-Only save a layout after you have looked at the result in Word.
 
 ## 3. Look at the result in Word
 
@@ -52,8 +49,7 @@ Open the file **in Word**, not only the picture on the page, and put your origin
 - [ ] You would hand it to a student as it is.
 
 **Changed on purpose:** fonts, colours and spacing; `Directions:` in front of a line is removed; `1.` becomes `1)`;
-three blanks in a row become one. **Tell us if you do not want one of these.** *Download report* lists every line
-that was changed, before and after.
+three blanks in a row become one. **Tell us if you do not want one of these.**
 
 ## 4. If a document is refused
 
@@ -70,11 +66,12 @@ One message for each problem, with:
 1. The **name of the document**, and its level and week.
 2. **What you saw**, and on which page.
 3. **What you expected.**
-4. The original, the converted Word file and the **report** (*Download report*). A picture of the page helps too.
+4. The original and the finished Word file. If a document could not be formatted, also its **report** (*Download the
+   report*). A picture of the page helps too.
 
 These files hold the text of your document, so send them only to the contact above.
 
-Send them **the same day**: the app deletes a document and its result 24 hours after you last used it. *My documents*
+Send them **the same day**: the app deletes a document and its result 24 hours after you last used it. *Your documents*
 then still shows the name, but not the files. With the bin beside a document you can delete it yourself at any time.
 
 "This one was fine" is useful too. Please send a short list at the end:

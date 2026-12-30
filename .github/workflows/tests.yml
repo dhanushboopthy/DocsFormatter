@@ -30,9 +30,10 @@ jobs:
         include:
           - name: Quick tests
             select: not libreoffice and not browser
+            setup: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
           - name: Browser tests
             select: browser
-            setup: python -m playwright install --with-deps chromium
+            setup: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils && python -m playwright install --with-deps chromium
           - name: LibreOffice tests
             select: libreoffice
             setup: sudo apt-get update && sudo apt-get install -y --no-install-recommends libreoffice-writer fonts-liberation fonts-crosextra-carlito poppler-utils

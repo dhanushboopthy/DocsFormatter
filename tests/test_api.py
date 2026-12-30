@@ -117,10 +117,10 @@ def test_subject_suggestions_start_with_ela_and_add_converted_subjects(client, o
 
 # ---- week suggestion by file name --------------------------------------------------------------
 
-def next_week(client, name):
-    r = client.post("/api/weeks/next", json={"name": name})
-    assert r.status_code == 200, r.text
-    return r.json()["week"]
+def next_week(_client, name):
+    from app import weeks
+
+    return weeks.next_week(name)
 
 
 def test_week_suggestion_starts_at_one_and_follows_successful_conversions(client, old_sample):
@@ -161,7 +161,7 @@ def test_failed_validation_blocks_the_download(client, old_sample, monkeypatch):
 
 @pytest.mark.parametrize("kwargs", [
     {"level": "Z"}, {"week": "0"}, {"week": "53"}, {"week": "abc"},
-    {"subject": ""}, {"subject": "   "}, {"subject": "M" * 41}, {"subject": "<b>Math</b>"}, {"subject": "Math\\1"},
+    {"subject": "   "}, {"subject": "M" * 41}, {"subject": "<b>Math</b>"}, {"subject": "Math\\1"},
     {"subject": "-Math"},
 ])
 def test_invalid_form_values_are_rejected_without_a_job(client, old_sample, kwargs):
@@ -184,9 +184,9 @@ def test_unknown_job_is_404(client):
     assert client.get("/api/jobs/not-an-id").status_code == 404
 
 
-# ---- an unknown layout is not converted until the user approves (full flow: test_flow.py) -------
+# ---- an unknown layout waits for a review (full flow: test_flow.py) ------------------------------
 
-def test_unknown_layout_gets_a_draft_to_preview_not_a_download(client, make_docx, monkeypatch):
+def test_an_unknown_layout_is_converted_and_waits_for_a_review(client, make_docx, monkeypatch):
     from app.config import settings
 
     monkeypatch.setattr(settings, "ai_mock", True)
@@ -194,9 +194,8 @@ def test_unknown_layout_gets_a_draft_to_preview_not_a_download(client, make_docx
         p("Totally different", "Heading1", True, 16), p("just some prose"),
     )})
     body = post(client, odd).json()
-    assert body["state"] == "PREVIEW_PENDING"
+    assert body["state"] == "OUTPUT_VALIDATED" and body["to_review"] is True
     assert body["rulebook"]["status"] == "draft"
-    assert body["downloads"] == {"docx": None, "pdf": None}
 
 
 # ---- watermark choice ----------------------------------------------------------------------------
