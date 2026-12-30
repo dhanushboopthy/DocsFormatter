@@ -25,7 +25,18 @@ def _admin_only(request: Request) -> None:
         raise HTTPException(status_code=403, detail="Only an admin can do this.")
 
 
+def _may_manage(request: Request) -> bool:
+    """Saved layouts, that is: an admin, or the one person there is when sign-in is off."""
+    return request.state.user.is_admin or not settings.sign_in
+
+
+def _managers_only(request: Request) -> None:
+    if not _may_manage(request):
+        _admin_only(request)
+
+
 admin = APIRouter(prefix="/api/admin", dependencies=[Depends(_admin_only)])
+saved = APIRouter(prefix="/api/admin/layouts", dependencies=[Depends(_managers_only)])
 
 
 class SignIn(BaseModel):
@@ -88,7 +99,7 @@ def sign_out(request: Request, response: Response) -> dict:
 @router.get("/api/me")
 def me(request: Request) -> dict:
     user = request.state.user
-    return {"signed_in": user.id is not None, "name": user.name, "is_admin": user.is_admin, "must_change": user.must_change}
+    return {"signed_in": user.id is not None, "name": user.name, "can_manage": _may_manage(request), "must_change": user.must_change}
 
 
 @router.post("/api/password")
@@ -111,7 +122,7 @@ def my_packets(request: Request) -> list[dict]:
 
 @router.get("/admin")
 def admin_page(request: Request) -> Response:
-    if not request.state.user.is_admin:
+    if not _may_manage(request):
         return RedirectResponse("/", status_code=303)
     return FileResponse(STATIC_DIR / "admin.html")
 
@@ -157,7 +168,7 @@ def reset_person(user_id: int = Depends(_not_yourself)) -> dict:
 DRAWN = 40  # blocks of a layout: more than the first page of one
 
 
-@admin.get("/layouts")
+@saved.get("")
 def layouts() -> list[dict]:
     """The saved layouts, the oldest first. `blocks` are the kinds of block in order ("title", "table_3col"), to draw
     a small page from. There is no picture of a real page: that would be text of a document kept for ever."""
@@ -169,12 +180,12 @@ def layouts() -> list[dict]:
              "blocks": re.findall(r"[a-z][a-z_0-9]*", " ".join(x["roles"]))[:DRAWN]} for number, x in enumerate(found, 1)]
 
 
-@admin.get("/layouts/history")
+@saved.get("/history")
 def layout_history() -> list[dict]:
     return audit.recent()
 
 
-@admin.get("/layouts/{layout_id}/versions")
+@saved.get("/{layout_id}/versions")
 def layout_versions(layout_id: str) -> list[dict]:
     """The approved versions, newest first, each with what it does."""
     found, approved = rulebook_store.versions(layout_id, settings.rulebooks_dir), audit.approvals()
@@ -184,7 +195,7 @@ def layout_versions(layout_id: str) -> list[dict]:
              "approved": approved.get((layout_id, v["version"])), "settings": describe(v["rulebook"])} for v in found]
 
 
-@admin.post("/layouts/{layout_id}/versions/{version}")
+@saved.post("/{layout_id}/versions/{version}")
 def use_version(layout_id: str, version: int, request: Request) -> dict:
     """Go back to an earlier version, or forward again. It is used from the next packet on."""
     now = next((x for x in rulebook_store.layouts(settings.rulebooks_dir) if x["id"] == layout_id), None)
@@ -199,7 +210,7 @@ def use_version(layout_id: str, version: int, request: Request) -> dict:
     return {}
 
 
-@admin.post("/layouts/{layout_id}")
+@saved.post("/{layout_id}")
 def change_layout(layout_id: str, body: LayoutChange, request: Request) -> dict:
     found = next((x for x in rulebook_store.layouts(settings.rulebooks_dir) if x["id"] == layout_id), None)
     if found is None:
@@ -214,3 +225,4 @@ def change_layout(layout_id: str, body: LayoutChange, request: Request) -> dict:
 
 
 router.include_router(admin)
+router.include_router(saved)

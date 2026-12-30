@@ -429,7 +429,7 @@ async function loadOptions() {
 }
 
 async function loadPerson() {
-  try { show("manage", (await showPerson()).is_admin); } catch { /* a sign-in problem shows with the next action */ }
+  try { show("manage", (await showPerson()).can_manage); } catch { /* a sign-in problem shows with the next action */ }
 }
 
 scrollTogether($("before-pages").parentElement, $("after-pages").parentElement);

@@ -242,6 +242,28 @@ def test_approving_leads_to_the_download_and_is_remembered(page):
     finished(page, SECOND)  # the same layout: no review
 
 
+def test_an_approval_by_mistake_can_be_undone_without_accounts(page):
+    """As in the program for one computer: saved layouts can be managed, and there is nothing about people."""
+    review(page)
+    page.click("#approve-output")
+    expect(page.locator("#step-output")).to_be_visible()
+    page.click("#start-over")
+    page.click("#manage")
+    expect(page.locator("#layouts li")).to_have_count(2)
+    expect(page.locator("#panes")).to_be_hidden()
+    expect(page.locator("#pane-people")).to_be_hidden()
+    expect(page.locator("#status")).to_be_empty()
+    page.locator("#layouts li").nth(1).get_by_role("switch").click()
+    expect(page.locator("#status")).to_have_text("Layout 2 is switched off.")
+    page.click("#more summary")
+    expect(page.locator("#history tr").first).to_contain_text("You")
+    fits(page)
+    page.reload()
+    expect(page.locator("#layouts li").nth(1).get_by_role("switch")).not_to_be_checked()
+    page.click("nav a[href='/']")
+    review(page)  # treated as new again
+
+
 def test_rejecting_asks_first_and_the_document_can_be_tried_again(page):
     review(page)
     page.once("dialog", lambda d: d.dismiss())

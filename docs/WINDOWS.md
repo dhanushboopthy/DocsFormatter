@@ -9,7 +9,7 @@ between a website, a container and a program.
 |---|---|---|
 | Who uses it | Several people, each with an account | The person at the computer, without signing in |
 | Where documents are | On the server, deleted 24 hours after last use | On that computer, kept until the person deletes them |
-| Saved layouts | Shared by everyone | Only on that computer |
+| Saved layouts | Shared by everyone; an admin manages them | Only on that computer; the person manages them |
 | PDFs are made by | LibreOffice | Microsoft Word if it is installed, else LibreOffice |
 | Needs the internet | Yes, or the office network | No |
 | Updates | Once, on the server | On every computer |

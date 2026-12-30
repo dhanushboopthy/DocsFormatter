@@ -338,7 +338,8 @@ See [RULEBOOK_SPEC.md](RULEBOOK_SPEC.md).
 | `GET /healthz` | Health check, open to everyone |
 
 Everything except signing in, the logo, the health check and the static files needs a signed-in person (401). Someone
-else's job answers 404, also to an admin.
+else's job answers 404, also to an admin. With sign-in switched off, as in the program for one computer, the person
+there may use everything about layouts, but nothing about people.
 
 ## 11. Failure modes
 

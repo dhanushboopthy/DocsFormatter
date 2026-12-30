@@ -4,7 +4,7 @@ import copy
 from pathlib import Path
 
 import pytest
-from test_accounts import person, server, upload  # noqa: F401
+from test_accounts import person, server, upload, visitor  # noqa: F401
 
 from app import audit, backup
 from app.config import settings
@@ -148,6 +148,23 @@ def test_only_an_admin_can_go_back(add_version, old_sample):
     assert dana.get(f"/api/admin/layouts/{ID}/versions").status_code == 403
     assert dana.post(f"/api/admin/layouts/{ID}/versions/1").status_code == 403
     assert in_use(old_sample) == 2
+
+
+def test_without_accounts_the_person_at_the_computer_manages_layouts_but_no_people(add_version, old_sample, monkeypatch):
+    """Else a layout that was approved by mistake would be used for ever: the program for one computer has no admin."""
+    add_version(13)
+    monkeypatch.setattr(settings, "sign_in", False)
+    me = visitor()
+    assert me.get("/api/me").json()["can_manage"] is True and me.get("/admin").status_code == 200
+    assert me.post(f"/api/admin/layouts/{ID}/versions/1").status_code == 200 and in_use(old_sample) == 1
+    assert me.post(f"/api/admin/layouts/{ID}", json={"on": False}).status_code == 200 and in_use(old_sample) is None
+    assert [e["action"] for e in me.get("/api/admin/layouts/history").json()] == ["switched off", "put in use"]
+    assert me.get("/api/admin/people").status_code == 403
+    assert me.post("/api/admin/people", json={"email": "a@example.com", "name": "A", "is_admin": True}).status_code == 403
+    assert me.post("/api/admin/people/1/reset").status_code == 403
+
+    monkeypatch.setattr(settings, "sign_in", True)
+    assert visitor().get("/api/admin/layouts").status_code == 401 and person().get("/api/me").json()["can_manage"] is False
 
 
 def test_the_settings_say_what_is_done_with_each_kind_of_block(committed_rulebook):

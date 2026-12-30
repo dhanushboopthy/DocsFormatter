@@ -22,12 +22,12 @@
   <main>
     <div class="band"><div class="wrap short"><h1>Manage</h1></div></div>
     <div class="wrap manage">
-      <div id="panes" class="chips" role="group" aria-label="Manage">
+      <div id="panes" class="chips" role="group" aria-label="Manage" hidden>
         <button type="button" aria-pressed="true" data-pick="people">People</button>
         <button type="button" aria-pressed="false" data-pick="layouts">Saved layouts</button>
       </div>
 
-      <section id="pane-people">
+      <section id="pane-people" hidden>
         <div class="panehead">
           <p>Each person sees only their own documents.</p>
           <button id="add-open" type="button" class="btn" aria-expanded="false" aria-controls="add-form"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#plus"/></svg>Add a person</button>
