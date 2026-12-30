@@ -91,7 +91,7 @@ def test_a_run_that_hangs_is_ended_with_what_it_started(soffice, tmp_path):
             with open(f"/proc/{pid}/stat") as f:
                 if f.read().rsplit(")", 1)[1].split()[0] == "Z":
                     return
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):  # gone before it was opened, or before it was read
             return
         time.sleep(0.05)
     pytest.fail("the process that LibreOffice started is still running")
