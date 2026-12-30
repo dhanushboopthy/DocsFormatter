@@ -19,6 +19,7 @@ them. Then the rulebook is saved for all future packets with that layout.
 | [docs/RULEBOOK_SPEC.md](docs/RULEBOOK_SPEC.md) | Rulebook JSON format, operation list, hard floors, allowed-edit rules |
 | [docs/WORD_FEATURES.md](docs/WORD_FEATURES.md) | What is kept, changed or refused in a packet |
 | [docs/SERVER.md](docs/SERVER.md) | Putting the app on a server: HTTPS, backups, the alarm, new versions |
+| [docs/WINDOWS.md](docs/WINDOWS.md) | The app as a program for one Windows computer |
 | [docs/TESTER_GUIDE.md](docs/TESTER_GUIDE.md) | For the client's testers: how to use the app, what to look at, what to send back |
 | [docs/SAMPLE_ANALYSIS.md](docs/SAMPLE_ANALYSIS.md) | Evidence from the Old vs New sample pair |
 | [docs/OPEN_QUESTIONS.md](docs/OPEN_QUESTIONS.md) | What we still need from the client |
@@ -36,8 +37,19 @@ uvicorn app.main:app --reload
 pytest
 ```
 
-Requires LibreOffice (`soffice`) for page counts and "does it open" checks, and `pdftoppm` (package `poppler-utils`)
-for the pictures of the pages, both on `PATH`. Set `CHECK_PAGES=0` to run without them; then no pages are shown.
+Requires LibreOffice (`soffice`), or Microsoft Word on Windows, to make the pages: for the page counts, the "does it
+open" check and the pictures. Set `CHECK_PAGES=0` to run without it; then no pages are shown.
+
+## Three ways to run it
+
+The app is made of independent parts (see "The parts" in [docs/DESIGN.md](docs/DESIGN.md)), so all three use the same
+code and the same pages:
+
+| | Start | For |
+|---|---|---|
+| Website | `uvicorn app.main:app`, or `deploy/` for a real server | Many people, with accounts: [docs/SERVER.md](docs/SERVER.md) |
+| Container | `docker build`, `docker run` | The same in one container: see "Run in a container" |
+| Program | `python -m app.desktop`, or `Document Formatter.exe` | One person, no accounts: [docs/WINDOWS.md](docs/WINDOWS.md) |
 
 Two groups of tests are skipped by default, so a plain `pytest` is fast:
 
@@ -54,8 +66,8 @@ Client files (`*.docx`) are not in git. With the two samples in the project root
 `skin/template.docx`, the tests use those. Without them, or with `MADE_FILES=1`, they use made-up files of the same
 structure (`tests/made_files.py`).
 
-GitHub runs all of these tests on every pull request, builds the server image and converts a packet in it
-(`.github/workflows/tests.yml`). It always uses the made-up files, so run the tests on your own computer too before
+GitHub runs all of these tests on every pull request, builds the server image and the Windows program, and converts a
+packet in each (`.github/workflows/tests.yml`). It always uses the made-up files, so run the tests on your own computer too before
 a release.
 
 ## Accounts
@@ -135,23 +147,45 @@ person can say whether it looks right.
 
 ```
 app/
-  main.py            FastAPI app and routes
+  config.py          Settings (env vars, limits, floors)
+  files.py           Replacing and deleting files that are open, which Windows refuses for a moment
+
+                     Start
+  main.py            The website: FastAPI app and routes
+  desktop.py         The program for one computer: the same server and pages in a window of their own
+
+                     Server
   security.py        The check before every request: signed in, size limit, response headers
-  worker.py          The line of packets being worked on; puts them back after a crash or restart
-  batches.py         Packets uploaded together: which one is reviewed for a new layout
-  accounts.py        People, passwords, sessions; also the command that adds the first admin
   account_routes.py  Sign-in, own password, "Your documents" and the Manage page
-  header.py          Level, subject and week for an upload that does not say them
-  brand.py           The client's logo and watermark, from the template, for the app's own pages
-  packets.py         Lists of packets: history and batches
-  db.py              SQLite file for accounts, sessions and history
-  audit.py           The record of who approved, rejected or switched a layout, and when
-  backup.py          The daily backup, and putting one back
+  report_page.py     The validation report to download
   logs.py            Keeps text of packets out of the log: errors without their message
   health.py          What /healthz checks, so that a monitoring service can raise the alarm
-  config.py          Settings (env vars, limits, floors)
-  jobs.py            Per-job working directory and state (job.json)
+  static/            The screens: plain HTML/JS
+
+                     Work
   pipeline.py        Runs one upload: validate, fingerprint, rulebook, transform, validate output
+  worker.py          The line of packets being worked on; puts them back after a crash or restart
+  pages.py           The pages of a packet, before and after: counts and pictures
+  packets.py         Lists of packets: history and batches, with their state
+  header.py          Level, subject and week for an upload that does not say them
+
+                     Storage
+  db.py              SQLite file for accounts, sessions and history
+  jobs.py            Per-job working directory and state (job.json)
+  history.py         Whose each packet is, its name and header; outlives the files
+  batches.py         Packets uploaded together: which one is reviewed for a new layout
+  accounts.py        People, passwords, sessions; also the command that adds the first admin
+  rulebook_store.py  JSON file store, versions, draft/approved status
+  layout_names.py    Names given to saved layouts
+  audit.py           The record of who approved, rejected or switched a layout, and when
+  json_store.py      Small JSON files for suggestions: weeks.py and subjects.py
+  backup.py          The daily backup, and putting one back
+
+                     Page maker
+  page_maker/        A Word file to PDF with Word or LibreOffice, and pictures of its pages
+
+                     Engine
+  brand.py           The client's logo and watermark, from the template, for the app's own pages
   edits.py           The three content edits as text rules (shared by transform and validate_out)
   docx_parts.py      Open a .docx package safely, expose parts (shared by validators)
   validate_in.py     Input validation (zip, XML, encryption, macros, size)
@@ -164,16 +198,12 @@ app/
   relationships.py   The list beside a part that says where its links, pictures and notes are
   fingerprint.py     Structure fingerprint: ordered block roles, no text
   rulebook_schema.py Closed JSON schema and hard floors
-  rulebook_store.py  JSON file store, versions, draft/approved status
   roles.py           What each line is: heading, directions, question, ...
   planner.py         Plans new layouts, and the usual changes, without an AI
   ai_client.py       OpenRouter client for changes a user asks for, metadata-only payloads
   describe.py        A layout, and what a change made different, in words
-  pages.py           Pictures of the pages, before and after
-  report_page.py     The validation report to download
   transform.py       Apply rulebook onto the New skin, write the output docx
-  validate_out.py    Output validation (valid docx, content rules, LibreOffice, pages)
-  static/            Plain HTML/JS UI
+  validate_out.py    Output validation (valid docx, content rules)
 rulebooks/           Saved rulebooks (JSON)
 skin/                template.docx = the New file used as the template package
 tests/               pytest

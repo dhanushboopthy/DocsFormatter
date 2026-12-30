@@ -1,5 +1,5 @@
-"""Lists of packets (the code's word for a document; people only see "document"): what each person converted, and the packets of one batch. The list outlives the files,
-which go with the job.
+"""Lists of packets (the code's word for a document; people only see "document"): what each person converted, and the
+packets of one batch. Each line is what app/history.py keeps, with the state that its job is in now.
 
 Who may open a job is decided by the owner in job.json (main.own_job), not by this list.
 """
@@ -7,11 +7,8 @@ Who may open a job is decided by the owner in job.json (main.own_job), not by th
 from __future__ import annotations
 
 import sqlite3
-import time
 
-from app import batches, pages, worker
-from app.config import settings
-from app.db import connect
+from app import batches, history, pages, worker
 from app.jobs import Job, State
 
 SHOWN = 50
@@ -22,33 +19,6 @@ _STATUS = {  # with a new layout that is not approved yet, a converted packet is
     State.REJECTED: "Rejected",
 }
 _WORKING = {worker.WAITING: "Waiting", worker.WORKING: "Converting"}
-
-
-def record(job: Job) -> None:
-    with connect() as db:
-        db.execute("INSERT OR IGNORE INTO packets (job_id, user_id, file_name, level, subject, week, created_at, batch) "
-                   "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                   (job.id, job.owner, job.file_name, job.form["level"], job.form["subject"], job.form["week"],
-                    time.time(), job.batch))
-
-
-def forget(job_id: str) -> None:
-    """For an upload that was not kept, so that its person never heard of it, or one that they deleted."""
-    with connect() as db:
-        db.execute("DELETE FROM packets WHERE job_id = ?", (job_id,))
-
-
-def is_listed(job_id: str, user_id: int | None) -> bool:
-    """The packet is in this person's list. Its files may be gone already."""
-    with connect() as db:
-        return db.execute("SELECT 1 FROM packets WHERE job_id = ? AND user_id IS ?", (job_id, user_id)).fetchone() is not None
-
-
-def last_level(user_id: int | None) -> str | None:
-    """The level of the person's latest packet: often also the one of the next."""
-    with connect() as db:
-        row = db.execute("SELECT level FROM packets WHERE user_id IS ? ORDER BY created_at DESC LIMIT 1", (user_id,)).fetchone()
-    return row["level"] if row else None
 
 
 def _picture(job: Job, status: str) -> str | None:
@@ -99,20 +69,9 @@ def _entries(rows: list[sqlite3.Row]) -> list[dict]:
 
 def recent(user_id: int | None) -> list[dict]:
     """The person's latest packets, newest first."""
-    with connect() as db:
-        rows = db.execute("SELECT * FROM packets WHERE user_id IS ? ORDER BY created_at DESC LIMIT ?",
-                          (user_id, SHOWN)).fetchall()
-    return _entries(rows)
+    return _entries(history.latest(user_id, SHOWN))
 
 
 def in_batch(batch: str, user_id: int | None) -> list[dict]:
     """The packets of one of the person's batches, in the order of upload. Empty for anyone else's."""
-    with connect() as db:
-        rows = db.execute("SELECT * FROM packets WHERE batch = ? AND user_id IS ? ORDER BY created_at",
-                          (batch, user_id)).fetchall()
-    return _entries(rows)
-
-
-def purge(days: float) -> None:
-    with connect() as db:
-        db.execute("DELETE FROM packets WHERE created_at < ?", (time.time() - days * 86400,))
+    return _entries(history.of_batch(batch, user_id))

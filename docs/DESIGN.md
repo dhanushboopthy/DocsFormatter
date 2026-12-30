@@ -113,6 +113,25 @@ DELIVERED`, plus `FAILED` with a reason, and `REJECTED` when the person does not
 
 ## 5. Architecture
 
+### 5.0 The parts
+
+It is not decided yet whether the client gets a website, a container or a program for Windows. So the app is made of
+independent parts, and only the last line differs between the three. A part uses only the parts named in the last
+column. `tests/test_parts.py` holds the list of files of each part and fails when one reaches into a part it should not.
+
+| Part | What it does | Uses |
+|---|---|---|
+| Engine | Reads, plans, converts and checks Word files: a file in, a file and a report out | - |
+| Page maker (`page_maker/`) | Makes PDFs with Word or LibreOffice, and pictures of their pages | - |
+| Storage | Jobs, layouts, people, history, backups. The only part with database commands | Engine |
+| Work | One document from upload to approval, and the line of documents that wait | The three above |
+| Server | Web addresses, sign-in, health check | All above |
+| Screens (`static/`) | What people see. Knows only the web addresses in section 10 | - |
+| Start | **Website and container:** `uvicorn app.main:app` (`Dockerfile`, `deploy/`). **Windows:** `desktop.py` | Server |
+
+All of them read their settings from `config.py`. Another program for the PDFs is one more file in `page_maker/`; another
+database changes only the storage part.
+
 ### 5.1 Modules (D1: original layout)
 
 | Module | Responsibility |
@@ -131,10 +150,12 @@ DELIVERED`, plus `FAILED` with a reason, and `REJECTED` when the person does not
 | `planner.py` | Plans a new layout by rules, and changes it as the user asks: with the AI if there is a key, else by rules |
 | `ai_client.py` | Metadata builder, rulebook envelope, OpenRouter call for a change. The model never builds the envelope |
 | `describe.py` | A rulebook in words, and what a change made different (no document text) |
-| `pages.py` | A page of the before or after PDF as a picture, made with `pdftoppm` when someone looks at it, kept with the job |
+| `page_maker/` | A Word file to PDF, with Word or LibreOffice; counts the pages of a PDF and draws them |
+| `pages.py` | The before and after pages of a job: has both PDFs made and counted, and a page drawn when someone looks at it |
 | `header.py`, `brand.py` | Level, subject and week for an upload that does not say them; the client's logo and watermark from the skin |
 | `transform.py` | Header/footer values, body builder, declared edits; writes the output `.docx` from the skin |
-| `validate_out.py` | Output checks (section 8), LibreOffice conversion and page counts |
+| `validate_out.py` | Output checks (section 8), except the page counts |
+| `desktop.py` | Starts the server and its pages as a program on one computer (docs/WINDOWS.md) |
 | `scripts/make_second_example.py` | Generates the synthetic Example 2 packet in `samples/` |
 
 ### 5.2 Template package (D6)
@@ -241,9 +262,10 @@ plain-language messages.
    Failures list the missing text. `check_order` then refuses text that is added or in another order.
    Automatic numbers, pictures, link addresses and notes are each compared with the Old too (`check_lists`,
    `check_pictures`, `check_links`, `check_notes`).
-5. LibreOffice converts both files to PDF (plain timeout `LO_TIMEOUT_S`; the process group is killed on a
-   hang); page counts are read from the PDFs, and the pages people compare are made from them. The PDF of the original
-   is kept (`work/before.pdf`), so later rounds convert only the result. `CHECK_PAGES=0` skips this step.
+5. After these checks, `pages.py` has the page maker convert both files to PDF (time limit `LO_TIMEOUT_S`; the program
+   and what it started are ended on a hang); page counts are read from the PDFs, and the pages people compare are made
+   from them. The PDF of the original is kept (`work/before.pdf`), so later rounds convert only the result.
+   `CHECK_PAGES=0` skips this step.
 6. Page saving: `1 - new/old`, **approximate** (LibreOffice paginates differently from Word). It is in the report. The
    target (`PAGE_REDUCTION_TARGET`, 30%) is ours, not the user's: only `scripts/check_packets.py` mentions it.
 
@@ -380,7 +402,7 @@ Still open: the client's allowed-edit list, a real-model run (needs the key), mo
 ## 15. Configuration
 
 See `env.example`. Key values: `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `OPENROUTER_BASE_URL`,
-`AI_MOCK` (1 = never ask the AI, even with a key), `AI_TIMEOUT_S`, `CHECK_PAGES` (1 = run LibreOffice),
+`AI_MOCK` (1 = never ask the AI, even with a key), `AI_TIMEOUT_S`, `CHECK_PAGES` (1 = make PDFs), `PAGE_MAKER`,
 `LO_TIMEOUT_S`, `PAGE_REDUCTION_TARGET`, `FONT_MIN_PT`, `MARGIN_MIN_IN`, `WEEK_MIN`, `WEEK_MAX`,
 `JOBS_DIR`, `RULEBOOKS_DIR`, `SKIN_PATH`. The `MAX_*` size limits in `env.example` are placeholders:
 nothing enforces them in the POC.

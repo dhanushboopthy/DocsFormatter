@@ -182,11 +182,11 @@ def test_a_layout_that_could_not_be_saved_is_not_recorded_as_approved(monkeypatc
 
 
 def test_the_record_is_kept_longer_than_the_packets():
-    from app import packets
+    from app import history
 
     dana = person()
     act(dana, upload(dana), "reject")
-    packets.purge(-1)
+    history.purge(-1)
     assert dana.get("/api/packets").json() == [] and len(audit.recent()) == 1
 
 

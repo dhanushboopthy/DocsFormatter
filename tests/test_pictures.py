@@ -243,11 +243,11 @@ def test_a_numbered_line_with_a_picture_is_still_a_numbered_line(packet):  # noq
 @pytest.mark.libreoffice
 @pytest.mark.skipif(shutil.which("pdfimages") is None, reason="pdfimages is not installed")
 def test_libreoffice_shows_the_pictures(pictures, tmp_path):
-    from app.validate_out import convert_to_pdf
+    from app.page_maker import to_pdf
 
     photo = png(40, 20, (10, 200, 30, 255))
     job, _, _ = pictures(p(inline("rId8", w=14, h=7)) + p(t("Beside ") + floating()), RELS, {**PARTS, "word/media/red.png": photo})
-    pdf = convert_to_pdf(job.result_file("docx"), tmp_path / "pdf", 120)
+    pdf = to_pdf(job.result_file("docx"), tmp_path / "pdf", 120)
     listed = subprocess.run(["pdfimages", "-list", str(pdf)], capture_output=True, text=True, check=True).stdout
     found = {tuple(line.split()[3:5]) for line in listed.splitlines()[2:]}
     assert {("40", "20"), ("4", "2")} <= found

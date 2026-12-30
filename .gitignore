@@ -20,5 +20,7 @@ __pycache__/
 .ripgreprc
 .zprofile
 var/
+build/
+dist/
 *.egg-info/
 .DS_Store

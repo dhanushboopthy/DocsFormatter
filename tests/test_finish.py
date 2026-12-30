@@ -57,7 +57,7 @@ def test_without_page_checks_there_are_no_pictures(client, old_sample):  # noqa:
 
 def test_a_picture_that_cannot_be_made_is_not_found_and_leaves_nothing(client, old_sample, paged, monkeypatch):  # noqa: F811
     job = upload(client, old_sample).json()
-    monkeypatch.setenv("PATH", "/nowhere")
+    pages.pdf(load_job(settings.jobs_dir, job["id"]), "after").write_bytes(b"%PDF-1.4 damaged")
     assert page(client, job).status_code == 404
     assert list((settings.jobs_dir / job["id"] / "pages").iterdir()) == []
 

@@ -128,7 +128,7 @@ def paged(monkeypatch):
 
     from builders import pdf
 
-    from app import validate_out
+    from app import page_maker
     from app.config import settings
 
     state = SimpleNamespace(runs=[], before=3, after=2)
@@ -142,7 +142,7 @@ def paged(monkeypatch):
         return made
 
     monkeypatch.setattr(settings, "check_pages", True)
-    monkeypatch.setattr(validate_out, "convert_to_pdf", convert)
+    monkeypatch.setattr(page_maker, "to_pdf", convert)
     return state
 
 

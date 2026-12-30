@@ -15,8 +15,7 @@ python scripts/run_demo.py       # then open http://127.0.0.1:8000
 `run_demo.py` starts from clean data every time. With plain `uvicorn`, a layout you saved while rehearsing is
 remembered, and part 2 would skip the review step.
 
-You need LibreOffice (`soffice`) and `pdftoppm` (package `poppler-utils`) installed: without them the pages, which are
-what the demo is about, are not shown. Put the two client files in the project root: `ELA Grade 4 Week 1 Old.docx` and
+You need LibreOffice (`soffice`) installed: without it the pages, which are what the demo is about, are not shown. Put the two client files in the project root: `ELA Grade 4 Week 1 Old.docx` and
 `#Week1_LevelD_ELA New.docx`, and copy the New file to `skin/template.docx`. They are client data and are
 not in git. The second example is already in `samples/`; regenerate it with
 `python scripts/make_second_example.py`.

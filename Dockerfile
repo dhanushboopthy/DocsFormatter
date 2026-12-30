@@ -1,9 +1,8 @@
-# One container: the app plus LibreOffice (page counts and PDFs) and pdftoppm (pictures of the pages). See "Run in a
-# container" in README.md.
+# One container: the app plus LibreOffice (page counts and PDFs). See "Run in a container" in README.md.
 FROM python:3.12.16-slim
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libreoffice-writer fonts-liberation fonts-crosextra-carlito poppler-utils \
+ && apt-get install -y --no-install-recommends libreoffice-writer fonts-liberation fonts-crosextra-carlito \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /srv

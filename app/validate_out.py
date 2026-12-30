@@ -1,28 +1,22 @@
 """Output validation. (Decision D2) A failing report means the file is never offered for download.
 
-Checks: package integrity, default header/footer values and watermark images, tables, the content
-rule (every Old text is present verbatim or explained by a declared edit), and, via LibreOffice,
-that the file opens plus page counts. Quick-POC scope: plain subprocess timeout for LibreOffice.
+Checks: package integrity, default header/footer values and watermark images, tables, and the content
+rule (every Old text is present verbatim or explained by a declared edit). That the file opens, and how
+many pages it has, needs another program: app/pages.py adds that to the report.
 """
 
 from __future__ import annotations
 
 import itertools
-import os
 import posixpath
 import re
-import resource
-import signal
-import subprocess
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from lxml import etree
 
 from app import links, notes, pictures
-from app.config import settings
 from app.docx_parts import NS, R_NS, W_NS, DocxError, open_package
 from app.edits import DEFAULT_COLLAPSE, apply_edits
 from app.numbering import signature
@@ -33,10 +27,6 @@ W = "{%s}" % W_NS
 _CT = "{http://schemas.openxmlformats.org/package/2006/content-types}"
 
 
-class OutputError(Exception):
-    """LibreOffice failed, hung, or produced something unreadable. Message is safe to show."""
-
-
 @dataclass
 class OutputReport:
     ok: bool = True
@@ -45,13 +35,14 @@ class OutputReport:
     adjusted: list[str] = field(default_factory=list)  # what was changed to make it fit; only in the validation report
     missing_text: list[str] = field(default_factory=list)  # Old text neither present nor explained by a declared edit
     old_pages: int | None = None
-    new_pages: int | None = None          # LibreOffice count: approximate
+    new_pages: int | None = None          # as counted by app/page_maker: approximate
     page_reduction: float | None = None
     checks: list[dict] = field(default_factory=list)   # {"name", "ok", "detail"}, for the validation report
     changes: list[dict] = field(default_factory=list)  # {"before", "after"} of each line a declared edit changed
 
     def add(self, name: str, errors: list[str], detail: str = "") -> None:
         self.errors += errors
+        self.ok = not self.errors
         self.checks.append({"name": name, "ok": not errors, "detail": ". ".join(errors) or detail})
 
 
@@ -274,94 +265,10 @@ def missing_old_text(input_docx: Path, output_docx: Path, applied_edits: list[st
     return missing
 
 
-# ---- LibreOffice -------------------------------------------------------------------------------
-
-def _lo_setting(path: str, name: str, value: str) -> str:
-    return (f'<item oor:path="/org.openoffice.{path}"><prop oor:name="{name}" oor:op="fuse">'
-            f"<value>{value}</value></prop></item>")
-
-
-# An uploaded file may link to pictures or text elsewhere. LibreOffice must not fetch them: the address could be
-# inside our own network. Links are blocked, and should one get through, it goes to a proxy that is not there.
-LO_SETTINGS = (
-    '<?xml version="1.0" encoding="UTF-8"?>\n<oor:items xmlns:oor="http://openoffice.org/2001/registry" '
-    'xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
-    + _lo_setting("Office.Common/Security/Scripting", "BlockUntrustedRefererLinks", "true")
-    + _lo_setting("Office.Common/Security/Scripting", "DisableActiveContent", "true")
-    + _lo_setting("Office.Common/Security/Scripting", "MacroSecurityLevel", "3")
-    + _lo_setting("Inet/Settings", "ooInetProxyType", "2")
-    + "".join(_lo_setting("Inet/Settings", f"ooInet{kind}ProxyName", "127.0.0.1")
-              + _lo_setting("Inet/Settings", f"ooInet{kind}ProxyPort", "9") for kind in ("HTTP", "HTTPS"))
-    + _lo_setting("Inet/Settings", "ooInetNoProxy", "")
-    + "</oor:items>\n"
-)
-
-
-def convert_to_pdf(docx: Path, out_dir: Path, timeout_s: float) -> Path:
-    """Convert with headless LibreOffice. Plain timeout; its process group is killed if it hangs."""
-    out_dir.mkdir(parents=True, exist_ok=True)
-    pdf = out_dir / (Path(docx).stem + ".pdf")
-    pdf.unlink(missing_ok=True)  # one from an earlier version must not pass for this run's result
-    profile = (out_dir / "lo_profile").resolve()
-    (profile / "user").mkdir(parents=True, exist_ok=True)
-    (profile / "user" / "registrymodifications.xcu").write_text(LO_SETTINGS)
-    cmd = ["soffice", "--headless", "--norestore", f"-env:UserInstallation=file://{profile}",
-           "--convert-to", "pdf", "--outdir", str(out_dir), str(docx)]
-    try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    except FileNotFoundError as e:
-        raise OutputError("LibreOffice (soffice) is not installed on this machine") from e
-    if settings.lo_memory_mb and hasattr(resource, "prlimit"):  # Linux; passed on to the processes it starts
-        limit = settings.lo_memory_mb * 1024 * 1024
-        try:
-            resource.prlimit(proc.pid, resource.RLIMIT_DATA, (limit, limit))
-        except (ProcessLookupError, PermissionError):
-            pass  # already finished, or not allowed here: the time limit still applies
-    try:
-        proc.wait(timeout=timeout_s)
-    except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
-        proc.wait()
-        raise OutputError(f"LibreOffice timed out after {timeout_s:g}s while opening the file")
-    if not pdf.exists():
-        raise OutputError("LibreOffice could not open the file")
-    return pdf
-
-
-def count_pdf_pages(pdf: Path) -> int:
-    n = len(re.findall(rb"/Type\s*/Page(?![s\w])", Path(pdf).read_bytes()))
-    if n == 0:
-        raise OutputError("could not read the page count from the PDF")
-    return n
-
-
-def _add_pages(report: OutputReport, input_docx: Path, output_docx: Path, work_dir: Path) -> None:
-    def before() -> int:
-        kept = work_dir / "before.pdf"  # the original never changes, so once is enough; also shown (app/pages.py)
-        if not kept.exists():
-            os.replace(convert_to_pdf(input_docx, work_dir / "old", settings.lo_timeout_s), kept)
-        return count_pdf_pages(kept)
-
-    def after() -> int:
-        return count_pdf_pages(convert_to_pdf(output_docx, work_dir / "new", settings.lo_timeout_s))
-
-    try:
-        # Side by side: each run has its own LibreOffice profile, and the user is waiting for both.
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            old_run, new_run = pool.submit(before), pool.submit(after)
-            old, new = old_run.result(), new_run.result()
-    except OutputError as e:
-        report.add("The file opens and its pages can be counted", [str(e)])
-        return
-    report.add("The file opens and its pages can be counted", [])
-    report.old_pages, report.new_pages = old, new
-    report.page_reduction = 1 - new / old  # whether that is enough is our concern: scripts/check_packets.py says so
-
-
 # ---- the whole report --------------------------------------------------------------------------
 
 def validate_output(input_docx: Path, output_docx: Path, applied_edits: list[str], rulebook: dict,
-                    form: dict, work_dir: Path, *, with_pages: bool = True) -> OutputReport:
+                    form: dict) -> OutputReport:
     report = OutputReport()
     report.add("The file is a complete Word document", check_package(output_docx))
     if not report.errors:
@@ -384,7 +291,4 @@ def validate_output(input_docx: Path, output_docx: Path, applied_edits: list[str
                    f"Links in the original: {len(_links(input_docx))}")
         report.add("Footnotes and endnotes are the same", check_notes(input_docx, output_docx),
                    f"Notes in the original: {len(notes.signature(input_docx))}")
-    if not report.errors and with_pages:
-        _add_pages(report, input_docx, output_docx, work_dir)
-    report.ok = not report.errors
     return report

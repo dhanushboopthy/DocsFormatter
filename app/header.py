@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from app import packets, subjects, weeks
+from app import history, subjects, weeks
 from app.config import settings
 
 
@@ -19,7 +19,7 @@ def level_in_name(name: str) -> str | None:
 
 
 def suggest(name: str, owner: int | None) -> dict:
-    last = packets.last_level(owner)
+    last = history.last_level(owner)
     return {
         "level": level_in_name(name) or (last if last in settings.levels else settings.levels[0]),
         "subject": subjects.suggestions(owner)[0],

@@ -10,7 +10,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from app import accounts, audit, packets, rulebook_store
+from app import accounts, audit, layout_names, packets, rulebook_store
 from app.config import settings
 from app.db import connect
 from app.describe import describe
@@ -161,9 +161,7 @@ DRAWN = 40  # blocks of a layout: more than the first page of one
 def layouts() -> list[dict]:
     """The saved layouts, the oldest first. `blocks` are the kinds of block in order ("title", "table_3col"), to draw
     a small page from. There is no picture of a real page: that would be text of a document kept for ever."""
-    approved = audit.approvals()
-    with connect() as db:
-        names = dict(tuple(row) for row in db.execute("SELECT layout, name FROM layout_names"))
+    approved, names = audit.approvals(), layout_names.all_names()
     found = sorted(rulebook_store.layouts(settings.rulebooks_dir), key=lambda x: (x["saved_at"], x["id"]))
     return [{"id": x["id"], "name": names.get(x["id"], f"Layout {number}"), "version": x["version"], "versions": x["versions"],
              "saved_at": x["saved_at"], "on": x["on"],
@@ -207,13 +205,7 @@ def change_layout(layout_id: str, body: LayoutChange, request: Request) -> dict:
     if found is None:
         raise HTTPException(status_code=404, detail="That layout no longer exists.")
     if body.name is not None:
-        name = " ".join(body.name.split())
-        with connect() as db:
-            if name:
-                db.execute("INSERT INTO layout_names VALUES (?, ?) ON CONFLICT (layout) DO UPDATE SET name = excluded.name",
-                           (layout_id, name))
-            else:  # back to "Layout 2"
-                db.execute("DELETE FROM layout_names WHERE layout = ?", (layout_id,))
+        layout_names.give(layout_id, " ".join(body.name.split()))
     if body.on is not None and found["on"] != body.on:
         with connect() as db:
             audit.record(db, audit.ON if body.on else audit.OFF, layout_id, found["version"], request.state.user.id)

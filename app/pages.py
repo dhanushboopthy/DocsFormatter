@@ -1,23 +1,46 @@
-"""Pictures of the pages of a document, before and after, for the review and the lists.
+"""The pages of a document, before and after: how many there are, and a picture of each for the review and the lists.
 
-LibreOffice makes a PDF of both while it checks the result (app/validate_out.py). A page becomes a picture when
-someone looks at it, and is kept in the job directory, so it is deleted together with the document.
+app/page_maker makes a PDF of both when a document is converted. A page becomes a picture when someone looks at it,
+and is kept in the job directory, so it is deleted together with the document.
 """
 
 from __future__ import annotations
 
-import os
-import subprocess
-import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from app import files, page_maker
+from app.config import settings
 from app.jobs import Job
+from app.validate_out import OutputReport
 
 SIDES = ("before", "after")
 WIDTHS = {"large": 1240, "small": 480}  # pixels: a page to read, and a card in a list
-TIMEOUT_S = 20
-_turns = threading.BoundedSemaphore(4)  # a long document is asked for page by page, all at once
+CHECK = "The file opens and its pages can be counted"
+
+
+def add_to(report: OutputReport, input_docx: Path, output_docx: Path, work_dir: Path) -> None:
+    """Make both PDFs and put the page counts in the report. A file that cannot be opened is an error in it."""
+    def before() -> int:
+        kept = work_dir / "before.pdf"  # the original never changes, so once is enough; also shown (`pdf` below)
+        if not kept.exists():
+            files.replace(page_maker.to_pdf(input_docx, work_dir / "old", settings.lo_timeout_s), kept)
+        return page_maker.count(kept)
+
+    def after() -> int:
+        return page_maker.count(page_maker.to_pdf(output_docx, work_dir / "new", settings.lo_timeout_s))
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:  # side by side: the user is waiting for both
+            old_run, new_run = pool.submit(before), pool.submit(after)
+            old, new = old_run.result(), new_run.result()
+    except page_maker.PageError as e:
+        report.add(CHECK, [str(e)])
+        return
+    report.add(CHECK, [])
+    report.old_pages, report.new_pages = old, new
+    report.page_reduction = 1 - new / old  # whether that is enough is our concern: scripts/check_packets.py says so
 
 
 def pdf(job: Job, side: str) -> Path:
@@ -43,17 +66,13 @@ def picture(job: Job, side: str, page: int, size: str) -> Path:
     if made.exists():
         return made
     folder.mkdir(exist_ok=True)  # not its parents: the document may have been deleted meanwhile
-    part = folder / f"part-{uuid.uuid4().hex}"
-    with _turns:
-        try:
-            subprocess.run(
-                ["pdftoppm", "-jpeg", "-jpegopt", "quality=85", "-f", str(page), "-l", str(page), "-singlefile",
-                 "-scale-to-x", str(WIDTHS[size]), "-scale-to-y", "-1", str(pdf(job, side)), str(part)],
-                check=True, timeout=TIMEOUT_S, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            os.replace(part.with_suffix(".jpg"), made)
-        except (OSError, subprocess.SubprocessError) as e:
-            part.with_suffix(".jpg").unlink(missing_ok=True)
-            raise FileNotFoundError(f"page {page} could not be drawn") from e
+    part = folder / f"part-{uuid.uuid4().hex}.jpg"
+    try:
+        page_maker.draw(pdf(job, side), page, WIDTHS[size], part)
+        files.replace(part, made)
+    except (OSError, page_maker.PageError) as e:
+        part.unlink(missing_ok=True)
+        raise FileNotFoundError(f"page {page} could not be drawn") from e
     return made
 
 
@@ -61,4 +80,4 @@ def tidy(job: Job) -> None:
     """Delete the pictures of earlier results."""
     for f in (job.dir / "pages").glob("*"):
         if not f.name.startswith(("before-", f"{_name(job, 'after')}-")):
-            f.unlink(missing_ok=True)
+            files.delete(f)

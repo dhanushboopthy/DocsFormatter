@@ -1,6 +1,7 @@
 """Settings loaded from environment / .env. See .env.example."""
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -20,10 +21,12 @@ class Settings(BaseSettings):
     max_uncompressed_mb: int = 200
     max_xml_mb: int = 10  # all XML parts together; the client's sample packet has 0.2 MB
     max_zip_entries: int = 500
-    lo_timeout_s: int = 60
+    check_pages: bool = True  # make PDFs, for the "opens" check, the page counts and the pictures of the pages
+    page_maker: Literal["auto", "word", "libreoffice"] = "auto"  # auto: Word where it is installed, else LibreOffice
+    libreoffice_path: str = ""  # only if app/page_maker/libreoffice.py does not find it by itself
+    lo_timeout_s: int = 60  # per PDF, also for Word
     lo_memory_mb: int = 2048  # per LibreOffice run; 0 = no limit
     workers: int = 2  # packets worked on at once; each runs LibreOffice twice side by side
-    check_pages: bool = True  # run LibreOffice for the "opens" check and page counts
 
     font_min_pt: float = 11.0
     margin_min_in: float = 0.5

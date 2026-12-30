@@ -7,11 +7,11 @@ holds a lock so two requests in this process cannot lose each other's change.
 from __future__ import annotations
 
 import json
-import os
 import threading
 from pathlib import Path
 from typing import Callable, TypeVar
 
+from app import files
 from app.config import settings
 
 T = TypeVar("T")
@@ -29,7 +29,7 @@ def own(name: str, owner: int | None) -> str:
 
 def read(name: str, default: T) -> T:
     try:
-        data = json.loads(path(name).read_text())
+        data = json.loads(files.read_text(path(name)))
     except (FileNotFoundError, ValueError):
         return default
     return data if isinstance(data, type(default)) else default
@@ -42,4 +42,4 @@ def update(name: str, default: T, change: Callable[[T], T]) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_suffix(target.suffix + ".tmp")
         tmp.write_text(json.dumps(data, indent=2) + "\n")
-        os.replace(tmp, target)  # never leave a half-written file
+        files.replace(tmp, target)  # never leave a half-written file

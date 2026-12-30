@@ -32,10 +32,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app import header, pipeline, weeks  # noqa: E402
+from app import header, page_maker, pipeline, weeks  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.jobs import State, create_job  # noqa: E402
-from app.validate_out import OutputError, convert_to_pdf, count_pdf_pages  # noqa: E402
 
 COLUMNS = ["Packet", "Result", "Layout", "Level", "Week", "Pages before", "Pages after", "Fewer pages",
            "Finished version pages", "Notes", "Missing text", "Good in Word? (yes/no)", "What needs fixing"]
@@ -125,8 +124,8 @@ def _finished_pages(path: Path | None, work: Path) -> int | str:
     if path is None or not settings.check_pages:
         return ""
     try:
-        return count_pdf_pages(convert_to_pdf(path, work / "finished", settings.lo_timeout_s))
-    except OutputError as e:
+        return page_maker.count(page_maker.to_pdf(path, work / "finished", settings.lo_timeout_s))
+    except page_maker.PageError as e:
         return str(e)
 
 
@@ -179,8 +178,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("choose an output folder outside the packets folder, or the next run would convert the results too")
     if not find_packets(folder)[0]:
         parser.error(f"there are no .docx packets in {folder}")
-    if settings.check_pages and shutil.which("soffice") is None:
-        parser.error("LibreOffice (soffice) is not installed; set CHECK_PAGES=0 to run without page counts and PDFs")
+    if settings.check_pages and page_maker.program() is None:
+        parser.error("LibreOffice is not installed; set CHECK_PAGES=0 to run without page counts and PDFs")
 
     rows = check(folder, out)
     passed = sum(r["Result"] == "Passed" for r in rows)

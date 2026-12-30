@@ -124,8 +124,8 @@ def test_finished_versions_are_compared_not_converted(folder, tmp_path, monkeypa
     assert packets == [folder / "a.docx"] and finished == {"a.docx": folder / "Finished" / "A.docx"}
 
     monkeypatch.setattr(settings, "check_pages", True)
-    monkeypatch.setattr(script, "convert_to_pdf", lambda path, *_: path)
-    monkeypatch.setattr(script, "count_pdf_pages", lambda path: 10)
+    monkeypatch.setattr(script.page_maker, "to_pdf", lambda path, *_: path)
+    monkeypatch.setattr(script.page_maker, "count", lambda path: 10)
     assert script._finished_pages(finished["a.docx"], tmp_path) == 10
     assert script._finished_pages(None, tmp_path) == ""
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import mimetypes
 import os
 import shutil
 import sqlite3
@@ -25,8 +26,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app import (
-    account_routes, accounts, backup, batches, brand, header, health, logs, packets, pages, pipeline, report_page,
-    subjects, worker,
+    account_routes, accounts, backup, batches, brand, header, health, history, logs, packets, pages, pipeline,
+    report_page, subjects, worker,
 )
 from app.config import settings
 from app.jobs import Job, State, create_job, delete_job, purge_old, save_job
@@ -35,6 +36,8 @@ from app.watermark import MODES as WATERMARK_MODES
 from app.watermark import ImageInfo, check_complete, image_info
 
 logs.install()
+for _type, _ending in (("text/javascript", ".js"), ("text/css", ".css"), ("image/svg+xml", ".svg"), ("font/woff2", ".woff2")):
+    mimetypes.add_type(_type, _ending)  # Windows takes them from its registry, where any program can change them
 log = logging.getLogger(__name__)
 PURGE_EVERY_S = 3600
 
@@ -46,7 +49,7 @@ async def _purge_forever() -> None:
             if deleted:
                 log.warning("deleted %d job(s) older than %g hours", deleted, settings.job_ttl_hours)
             await asyncio.to_thread(accounts.purge)
-            await asyncio.to_thread(packets.purge, settings.history_days)
+            await asyncio.to_thread(history.purge, settings.history_days)
         except (OSError, sqlite3.Error):
             log.exception("clean-up failed")  # try again next hour
         try:  # on its own, so that a failed clean-up does not cost a backup
@@ -255,14 +258,14 @@ def create_job_route(
         with open(input_path, "wb") as out:
             shutil.copyfileobj(file.file, out)
         pipeline.accept(job, input_path)
-        packets.record(job)
+        history.record(job)
         job = worker.submit(job.id, pipeline.check_process, pipeline.process, later=batch is not None)
     except pipeline.InvalidUpload as e:
         delete_job(job)  # a rejected upload is not kept
         raise HTTPException(status_code=400, detail=e.errors)
     except Exception:
         delete_job(job)  # nor is one that could not be saved or checked: the user never learns its id
-        packets.forget(job.id)
+        history.forget(job.id)
         raise
     return _job_response(job)
 
@@ -275,10 +278,10 @@ def get_job(job: OwnJob) -> dict:
 @app.delete("/api/jobs/{job_id}")
 def delete(job_id: str, request: Request) -> dict:
     """The person's own document: its files, and its line in the list, which can be there without the files."""
-    if not packets.is_listed(job_id, request.state.user.id):
+    if not history.is_listed(job_id, request.state.user.id):
         own_job(job_id, request)
     _state_guard(worker.remove, job_id)
-    packets.forget(job_id)
+    history.forget(job_id)
     return {}
 
 

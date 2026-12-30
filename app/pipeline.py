@@ -12,13 +12,12 @@ Afterwards the header values and the watermark can still be changed: change_deta
 from __future__ import annotations
 
 import logging
-import os
 import threading
 import time
 import uuid
 from pathlib import Path
 
-from app import audit, batches, features, pages, subjects, weeks
+from app import audit, batches, features, files, history, pages, subjects, weeks
 from app.ai_client import AiError, build_metadata
 from app.config import settings
 from app.db import connect
@@ -94,10 +93,9 @@ def _convert(job: Job, rulebook: dict) -> None:
     try:
         result = transform(input_path, rulebook, _form_values(job), settings.skin_path, output)
         _set(job, State.TRANSFORMED)
-        out_report = validate_output(
-            input_path, output, result.applied_edits, rulebook, job.form, job.dir / "work",
-            with_pages=settings.check_pages,
-        )
+        out_report = validate_output(input_path, output, result.applied_edits, rulebook, job.form)
+        if out_report.ok and settings.check_pages:
+            pages.add_to(out_report, input_path, output, job.dir / "work")
         out_report.adjusted += result.notes
         out_report.warnings += result.to_check
         if result.skipped_ops:
@@ -114,10 +112,10 @@ def _convert(job: Job, rulebook: dict) -> None:
     job.report = _report_dict(out_report)
     if out_report.ok:
         job.result = f"result-{uuid.uuid4().hex}"
-        os.replace(output, job.result_file("docx"))
+        files.replace(output, job.result_file("docx"))
         pdf = job.dir / "work" / "new" / "new.pdf"
         if pdf.exists():
-            os.replace(pdf, job.result_file("pdf"))
+            files.replace(pdf, job.result_file("pdf"))
         _set(job, State.OUTPUT_VALIDATED)
         try:
             if job.file_name:
@@ -139,7 +137,7 @@ def tidy(job: Job) -> None:
     for pattern in ("result-*", "output.*", "new.docx", "watermark*"):
         for f in job.dir.glob(pattern):
             if f not in keep:
-                f.unlink(missing_ok=True)
+                files.delete(f)
     pages.tidy(job)
 
 
@@ -252,9 +250,7 @@ def change_details(job: Job, form: dict, picture: bytes | None = None, ext: str 
     _convert(job, _rulebook(job))
     if job.state is State.FAILED:
         raise StateError("This could not be changed. Your document is as it was before.")
-    with connect() as db:
-        db.execute("UPDATE packets SET level = ?, subject = ?, week = ? WHERE job_id = ?",
-                   (job.form["level"], job.form["subject"], job.form["week"], job.id))
+    history.update(job)
     return job
 
 

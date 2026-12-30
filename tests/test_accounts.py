@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import accounts, packets, rulebook_store
+from app import accounts, history, rulebook_store
 from app.config import settings
 from app.db import connect
 from app.main import app
@@ -348,9 +348,9 @@ def test_history_outlives_the_files_and_then_ends(old_sample, skin_path, monkeyp
     entry = client.get("/api/packets").json()[0]
     assert entry["status"] == "Files deleted" and entry["available"] is False
 
-    packets.purge(days=1)
+    history.purge(days=1)
     assert len(client.get("/api/packets").json()) == 1
-    packets.purge(days=0)
+    history.purge(days=0)
     assert client.get("/api/packets").json() == []
 
 
