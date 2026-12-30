@@ -1,5 +1,6 @@
 """Rejecting a new layout, and the record of who approved, rejected or switched a layout, and when."""
 
+import shutil
 import threading
 import time
 
@@ -185,7 +186,8 @@ def test_the_record_is_kept_longer_than_the_packets():
     from app import history
 
     dana = person()
-    act(dana, upload(dana), "reject")
+    job = act(dana, upload(dana), "reject")
+    shutil.rmtree(settings.jobs_dir / job["id"])
     history.purge(-1)
     assert dana.get("/api/packets").json() == [] and len(audit.recent()) == 1
 

@@ -7,8 +7,9 @@ import pytest
 from test_accounts import person, server, upload  # noqa: F401
 from test_batches import BATCH, SECOND, add
 
-from app import worker
+from app import history, packets, worker
 from app.config import settings
+from app.jobs import Job, load_job
 
 
 @pytest.fixture(autouse=True)
@@ -81,6 +82,22 @@ def test_files_that_cannot_be_deleted_stay_in_the_list(old_sample, monkeypatch):
     with pytest.raises(PermissionError):  # the page gets the usual "Something went wrong"
         client.delete(f"/api/jobs/{job['id']}")
     assert names(client) == ["Prefixes.docx"] and worker.status(job["id"]) is None
+
+
+def test_a_document_stays_in_the_list_for_as_long_as_its_files_are_there(old_sample):
+    """On your own computer the files are kept until you delete them, and only the list can do that."""
+    client = person()
+    job = upload(client, old_sample)
+    for n in range(packets.SHOWN):  # later ones, whose files are gone
+        history.record(Job(id=f"{n:032x}", dir=Path(), form={"level": "D", "subject": "ELA", "week": 1}, owner=job_owner(job)))
+    assert len(names(client)) == packets.SHOWN + 1 and names(client)[-1] == "Prefixes.docx"
+    history.purge(days=0)
+    assert names(client) == ["Prefixes.docx"]
+    assert client.delete(f"/api/jobs/{job['id']}").status_code == 200 and names(client) == []
+
+
+def job_owner(job) -> int:
+    return load_job(settings.jobs_dir, job["id"]).owner
 
 
 def test_the_others_of_a_batch_do_not_wait_for_a_deleted_one():

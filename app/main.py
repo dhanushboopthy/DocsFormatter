@@ -65,7 +65,7 @@ async def _lifespan(_: FastAPI):
     task = asyncio.create_task(_purge_forever())
     yield
     task.cancel()
-    worker.stop()
+    await asyncio.to_thread(worker.stop)
 
 
 app = FastAPI(title="Document Formatter", version=VERSION, lifespan=_lifespan)
@@ -450,7 +450,7 @@ def download_pdf(job: OwnJob) -> FileResponse:
 
 @app.get("/api/jobs/{job_id}/report.html")
 def download_report(job: OwnJob) -> HTMLResponse:
-    """What was checked, and which lines of text were changed. It has text of the packet in it."""
+    """What was checked, and how many lines of text were changed. It has no text of the packet in it."""
     if not _has_report(job):
         raise HTTPException(status_code=409, detail="There is no report for this document yet.")
     name = quote(_result_name(job, " - Validation report.html"))

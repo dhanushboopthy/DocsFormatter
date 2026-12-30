@@ -31,10 +31,10 @@ NS = {
 }
 A = "{%s}" % NS["a"]
 _PICTURE = ".//a:blip | .//v:imagedata"
-_NOT_A_BLOCK = {"p", "tbl", "sectPr", "bookmarkStart", "bookmarkEnd", "proofErr", "permStart", "permEnd"}
-# Fields that show something from another place in the document, or from another file.
-_REFERENCE_FIELD = re.compile(r"\s*(PAGEREF|REF|NOTEREF|TOC|INCLUDETEXT|LINK|DDE|DDEAUTO)\b", re.I)
-_PAGE_NUMBER_ONLY = re.compile(r"(page|of|\d|\W)*", re.I)  # the skin has its own page number
+_MOVE = {"moveFromRangeStart", "moveFromRangeEnd", "moveToRangeStart", "moveToRangeEnd"}
+_NOT_A_BLOCK = {"p", "tbl", "sectPr", "bookmarkStart", "bookmarkEnd", "proofErr", "permStart", "permEnd", "commentRangeStart", "commentRangeEnd", *_MOVE}
+_AROUND_PAGE_NUMBER = re.compile(r"page|of|[\s\-\u2013\u2014.,:/|~*#<>\u00b7\u2022()\[\]]+", re.I)
+_PAGE_NUMBER = re.compile(r"0|[1-9]\d{0,2}")  # with at most two of them: not a date, a year or a phone number
 
 
 def cannot_keep(docx: Path) -> list[str]:
@@ -46,7 +46,6 @@ def cannot_keep(docx: Path) -> list[str]:
         notes = Notes(pkg)
         texts = [(body, read(pkg, DOCUMENT)), *((note, notes.rels[kind]) for _, kind, note in notes.used(body) if note is not None)]
         elsewhere, inside = map(sum, zip(*(links.not_kept(root, rels) for root, rels in texts)))
-        inside += sum(_refers(field) for root, _ in texts for field in _fields(root))
         found = [
             _count(Pictures(pkg).lost(body), "picture that is not in the file or is of an unknown kind",
                    "pictures that are not in the file or are of an unknown kind"),
@@ -61,6 +60,10 @@ def cannot_keep(docx: Path) -> list[str]:
             _count(_number(body, "object"), "embedded object"),
             _count(_other_references(body), "chart or other embedded item", "charts or other embedded items"),
             _count(blocks, "form field or block", "form fields or blocks"),
+            _count(_moved(body), "paragraph that was moved while changes were tracked",
+                   "paragraphs that were moved while changes were tracked"),
+            _count(sum(f.get(W + "dropCap", "none") != "none" for f in body.iter(W + "framePr")),
+                   "large first letter (drop cap)", "large first letters (drop caps)"),
             "its own header or footer" if _own_header(pkg, body) else None,
             "landscape pages or text in columns" if _special_pages(body) else None,
             "line numbers in the margin" if body.find(".//w:sectPr/w:lnNumType", NS) is not None else None,
@@ -85,28 +88,11 @@ def _number(body: etree._Element, *names: str) -> int:
     return sum(1 for _ in body.iter(*(W + n for n in names)))
 
 
-def _refers(field: str) -> bool:
-    """The field needs something from another place (bookmarks are not kept)."""
-    # Only the name counts, not a word in an address. Two simple steps for a link to a place inside the document:
-    # one pattern for both would take minutes on a field made to be slow.
-    link = field.lstrip()[:9].upper() == "HYPERLINK"
-    return bool(_REFERENCE_FIELD.match(field)) or (link and re.search(r'\\l[\s"]', field, re.I) is not None)
-
-
-def _fields(body: etree._Element) -> list[str]:
-    """The instruction of each field. Word may split one over several runs, and put a field inside another."""
-    done: list[list[str]] = []
-    open_: list[list[str]] = []
-    for el in body.iter(W + "fldChar", W + "instrText", W + "fldSimple"):
-        if el.tag == W + "fldSimple":
-            done.append([el.get(W + "instr", "")])
-        elif el.tag == W + "instrText":
-            open_[-1].append(el.text or "") if open_ else done.append([el.text or ""])
-        elif el.get(W + "fldCharType") == "begin":
-            open_.append([])
-        elif el.get(W + "fldCharType") == "end" and open_:
-            done.append(open_.pop())
-    return ["".join(parts) for parts in done + open_]
+def _moved(body: etree._Element) -> int:
+    """Moves with a mark between paragraphs, where nothing is carried over. Its other end can be in a paragraph."""
+    if not any(el.tag in {W + name for name in _MOVE} for el in body):
+        return 0
+    return max(1, _number(body, "moveFromRangeStart"))
 
 
 def _other_references(body: etree._Element) -> int:
@@ -126,15 +112,20 @@ def _own_header(pkg: Package, body: etree._Element) -> bool:
     if "word/_rels/document.xml.rels" not in pkg.names:
         return False
     targets = {r.get("Id"): r.get("Target", "") for r in pkg.xml("word/_rels/document.xml.rels")}
-    for ref in body.iter(W + "headerReference", W + "footerReference"):
-        part = target_part("word", targets.get(ref.get("{%s}id" % R_NS), ""))
-        if part not in pkg.names:
-            continue
+    refs = body.iter(W + "headerReference", W + "footerReference")
+    # Each part once: a file can name the same one thousands of times.
+    for part in {target_part("word", targets.get(ref.get("{%s}id" % R_NS), "")) for ref in refs} & set(pkg.names):
         root = pkg.xml(part)
-        text = "".join(t.text or "" for t in root.iter(W + "t"))
-        if not _PAGE_NUMBER_ONLY.fullmatch(text) or root.xpath(_PICTURE + " | .//w:drawing | .//w:pict", namespaces=NS):
+        text = " ".join("".join(t.text or "" for t in p.iter(W + "t")) for p in root.iter(W + "p"))
+        if not _only_page_number(text) or root.xpath(_PICTURE + " | .//w:drawing | .//w:pict | .//w:sym", namespaces=NS):
             return True
     return False
+
+
+def _only_page_number(text: str) -> bool:
+    """Such as "3", "- 3 -" or "Page 3 of 9". The skin has its own."""
+    left = _AROUND_PAGE_NUMBER.sub(" ", text).split()
+    return len(left) <= 2 and all(_PAGE_NUMBER.fullmatch(n) for n in left)
 
 
 def _special_pages(body: etree._Element) -> bool:

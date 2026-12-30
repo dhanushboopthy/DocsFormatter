@@ -67,8 +67,8 @@ class Notes:
             found = [] if root is None else root.findall(f"w:{kind}Pr/*", NS)
             return {name: e for e in found if (name := etree.QName(e).localname) in _COUNTING[kind]}
 
-        sections = list(body.iter(W + "sectPr")) or [None]
-        ways = [{**own(self._settings), **own(section)} for section in sections]
+        sections, usual = list(body.iter(W + "sectPr")) or [None], own(self._settings)
+        ways = [{**usual, **own(section)} for section in sections]
         restarts = any((e := way.get("numRestart")) is not None and e.get(W + "val") == "eachSect" for way in ways)
         different = {tuple((name, *sorted(way[name].attrib.items())) for name in sorted(way)): way for way in ways}
         return ways if restarts and len(sections) > 1 else list(different.values())

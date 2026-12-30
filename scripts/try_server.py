@@ -38,10 +38,13 @@ def convert(client: httpx.Client, packet: Path) -> str:
 
 
 def main(url: str, packet: Path) -> str:
-    with httpx.Client(base_url=url, timeout=30, verify=url.startswith("https:")) as client:  # plain http has no certificate
+    base, _, key = url.partition("?")  # the program for one computer has a key in its address.txt
+    with httpx.Client(base_url=base, timeout=30, verify=base.startswith("https:")) as client:  # plain http has no certificate
         health = client.get("/healthz")
         if health.status_code != 200:
             sys.exit(f"The server is not ready: {health.text}")
+        if key:
+            client.get(f"/?{key}")  # for its cookie
         return convert(client, packet)
 
 

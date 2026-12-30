@@ -3,7 +3,7 @@
 What happens to each thing a packet can contain. Nothing is dropped without a word: it is kept, changed on purpose,
 or the packet is refused with a message that names it. Tests: `tests/test_content_loss.py`,
 `tests/test_numbering.py`, `tests/test_pictures.py`, `tests/test_tables.py`, `tests/test_links_notes.py`,
-`tests/test_hidden_loss.py`.
+`tests/test_hidden_loss.py`, `tests/test_unusual_documents.py`.
 
 ## Kept
 | Feature | Note |
@@ -19,8 +19,9 @@ or the packet is refused with a message that names it. Tests: `tests/test_conten
 | Pictures, also in tables and groups | The same file, compared on each result. For changes in size and place see below |
 | Links to web and email addresses, also on pictures and in notes | The same address, compared on each result. The address is copied, never opened |
 | Footnotes and endnotes, with their links and lists | Compared on each result. They get the template's look for notes, and keep their kind of number (1, 2, 3 or a, b, c) and where it starts |
-| Text boxes, shapes drawn in Word | Not moved: one that floats over empty lines can end up on top of text, as those lines are removed. The result says how many to check |
-| Tracked changes | Stay tracked |
+| Text boxes, shapes drawn in Word | Not moved: one that floats over empty lines can end up on top of text, as those lines are removed. The result says how many to check. Text in a box keeps its size, as the box does not grow, and no label or number in it is changed |
+| Tracked changes | Stay tracked, except paragraphs that were moved: see below |
+| Text from right to left | |
 
 ## Changed on purpose
 | Feature | What happens |
@@ -44,10 +45,12 @@ or the packet is refused with a message that names it. Tests: `tests/test_conten
 | Pictures that are only linked, or not PNG, JPEG, GIF, BMP, TIFF, EMF or WMF | They are not in the packet, or Word may not show them |
 | Floating pictures in the format of Word 2007 and before | They could end up on top of the text |
 | Links and references to a place inside the document, tables of contents | The place they point to is not kept |
-| Links to a file or anything else that is not a web or email address | They only work on the author's computer, or are unsafe |
+| Links to a file or anything else that is not a web or email address, also as a `HYPERLINK` field or on an old shape | They only work on the author's computer, or are unsafe |
 | Footnotes and endnotes with a table, picture or other item in them, or whose numbering changes halfway | Only text, links and lists move into the template's notes, and the result is one section |
 | Comments | Stored outside the text |
-| A header or footer with words or a logo | The template's header and footer are used. The client must say which one counts |
+| Paragraphs that were moved while changes were tracked | The marks around them would come apart. Accept or reject the move in Word first |
+| A large first letter (drop cap) | It would end up on a line of its own |
+| A header or footer with words, a logo, or numbers that are not a page number, such as a date | The template's header and footer are used. The client must say which one counts |
 | Landscape pages, text in columns, line numbers in the margin | The template's page setup is used |
 | Lists that count in a way of their own, such as 001, 002, 003 | Only newer versions of Word know them |
 | Fields that bring in another file (`INCLUDETEXT`, `LINK`, `DDE`) | They point outside the packet. `INCLUDEPICTURE`, common in text copied from the web, is kept with its stored picture and its address |

@@ -347,12 +347,14 @@ else's job answers 404, also to an admin.
 | OpenRouter timeout, 429 or network error | Plain message, the upload is kept, `POST /retry` ("Try again"). No automatic retry or backoff |
 | LLM returns invalid JSON or fails the schema | A message with the validator's errors; the user can retry. No automatic repair retry |
 | LibreOffice hangs | Subprocess timeout, process group killed, per-job profile dir (`-env:UserInstallation`) |
-| A crash inside the conversion | The job becomes `FAILED` with a message; the output file is deleted |
+| A crash inside the conversion | The first time, the job becomes `FAILED` with a message; the output file is deleted. When a change was asked for, the earlier result is put back |
+| The app stops during a conversion | It is finished first. If there is no time for that, the next start puts the job back |
+| A saved layout that cannot be read | That version is not used, and the log says so; all others work |
 | Concurrent uploads | One directory per job; not load-tested |
-| Zip bomb, XXE, oversize upload | **Not handled in the POC** |
+| Zip bomb, XXE, oversize upload | Limits before anything is unpacked, and for each part that is parsed; a DOCTYPE is refused (`app/docx_parts.py`) |
 | Rulebook asks for a font below floor | Refused in chat with the reason |
 | Word splits "Level D" across runs | Replacement at paragraph level; tested with split runs |
-| Job and draft rulebook directories grow | **Not handled in the POC** (no cleanup) |
+| Job directories grow | Deleted after `JOB_TTL_HOURS` on a server. On your own computer they stay until the person deletes them. A layout is only saved when it is approved |
 
 ## 12. Test plan
 

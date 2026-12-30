@@ -22,6 +22,7 @@ from app.ai_client import AiError, build_metadata
 from app.config import VERSION, settings
 from app.db import connect
 from app.describe import changes
+from app.docx_parts import DocxError
 from app.fingerprint import build_fingerprint, extract_blocks
 from app.jobs import Job, State, save_job
 from app.planner import draft_rulebook, revise_rulebook
@@ -127,7 +128,7 @@ def _convert(job: Job, rulebook: dict) -> None:
         except OSError:  # only suggestions: the packet itself is fine
             log.exception("could not save the suggestions from job %s", job.id)
     else:
-        job.result = None  # a failing output is never offered, nor the version before it
+        job.result = None  # a failing output is never offered. After a change, the caller has the earlier one put back
         job.messages += out_report.errors
         _set(job, State.FAILED)
 
@@ -168,7 +169,11 @@ def accept(job: Job, input_path: Path) -> None:
     report = validate_input(input_path)
     if not report.ok:
         raise InvalidUpload(report.errors)
-    if found := features.cannot_keep(input_path):
+    try:
+        found = features.cannot_keep(input_path)
+    except DocxError as e:  # in a part that only this looks into
+        raise InvalidUpload([str(e)]) from e
+    if found:
         raise InvalidUpload([features.refusal(found)])
     job.input_file = input_path.name
     _set(job, State.VALIDATED)
@@ -233,6 +238,9 @@ def chat(job: Job, message: str) -> Job:
     ]
     save_job(job)
     _convert(job, revised)
+    if job.state is State.FAILED:  # the pages under review, and earlier changes, are still good
+        raise StateError("This change could not be made. The pages are as they were before. Please try again, or ask for "
+                         "it in another way.")
     return job
 
 

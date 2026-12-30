@@ -159,6 +159,27 @@ def test_a_change_that_is_not_understood_is_refused_and_changes_nothing(client, 
     assert chat(client, body["id"], "  ").status_code == 422
 
 
+def test_a_change_that_fails_leaves_the_pages_as_they_were(client, odd_docx, paged, monkeypatch):
+    from app import page_maker
+
+    body = upload(client, odd_docx).json()
+    first = chat(client, body["id"], "use 4 columns").json()
+    working = page_maker.to_pdf
+
+    def slow(*_args):
+        raise page_maker.PageError("LibreOffice timed out after 60s while opening the file")
+
+    monkeypatch.setattr(page_maker, "to_pdf", slow)
+    failed = chat(client, body["id"], "font 14 pt").json()
+    assert failed["to_review"] is True and "as they were" in failed["notice"]
+    assert (failed["result"], failed["chat"], failed["pages"]) == (first["result"], first["chat"], first["pages"])
+    assert client.get(failed["downloads"]["docx"]).status_code == 200
+
+    monkeypatch.setattr(page_maker, "to_pdf", working)
+    again = chat(client, body["id"], "font 14 pt").json()
+    assert again["notice"] is None and again["chat"][-1]["text"] == "Done. Now: Text 14 pt."
+
+
 def test_text_below_the_smallest_size_is_refused(client, odd_docx):
     body = upload(client, odd_docx).json()
     assert "11 to 36 pt" in chat(client, body["id"], "make the font 8pt").json()["notice"]

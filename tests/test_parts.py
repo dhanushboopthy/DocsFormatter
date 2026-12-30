@@ -39,7 +39,7 @@ MAY_USE = {
     "storage": {"base", "engine"},  # a layout is checked before it is saved
     "work": {"base", "engine", "page maker", "storage"},
     "server": {"base", "engine", "page maker", "storage", "work"},
-    "desktop": {"page maker", "server"},
+    "desktop": {"base", "page maker", "server"},
 }
 # Libraries that belong to one part only: with another database or web server, only that part changes.
 ONLY_IN = {"fastapi": {"server"}, "starlette": {"server", "desktop"}, "uvicorn": {"desktop"}, "pypdfium2": {"page maker"},

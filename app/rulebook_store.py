@@ -9,13 +9,15 @@ unless an admin went back to an earlier version (<rulebook_id>.use) or switched 
 from __future__ import annotations
 
 import json
-import os
+import logging
 import re
 from pathlib import Path
 
+from app import files
 from app.fingerprint import Fingerprint, matches
 from app.rulebook_schema import validate_rulebook
 
+log = logging.getLogger(__name__)
 _FILE = re.compile(r"^(?P<id>[a-z0-9_]+)\.v(?P<n>\d+)\.json$")  # excludes *.status.json
 
 
@@ -40,7 +42,13 @@ def _load(path: Path) -> dict:
 def _all(rulebooks_dir: Path) -> list[dict]:
     if not rulebooks_dir.exists():
         return []
-    return [_load(p) for p in sorted(rulebooks_dir.iterdir()) if _FILE.match(p.name)]
+    found = []
+    for path in sorted(p for p in rulebooks_dir.iterdir() if _FILE.match(p.name)):
+        try:
+            found.append(_load(path))
+        except (ValueError, KeyError):  # damaged: go on without this version, as every conversion reads all of them
+            log.error("the saved layout %s cannot be read and is not used", path.name)
+    return found
 
 
 def load(rulebook_id: str, version: int, rulebooks_dir: Path) -> dict:
@@ -94,15 +102,14 @@ def save(rulebook: dict, rulebooks_dir: Path) -> Path:
     if path.exists():
         raise FileExistsError(f"{path.name} already exists; save a new version instead")
     rulebooks_dir.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(rulebook, indent=2) + "\n")
+    files.write_text(path, json.dumps(rulebook, indent=2) + "\n")
     return path
 
 
 def next_version(rulebook_id: str, rulebooks_dir: Path) -> int:
-    versions = [
-        rb["version"] for rb in _all(rulebooks_dir) if rb["rulebook_id"] == rulebook_id
-    ]
-    return max(versions, default=0) + 1
+    """By the names of the files, so that the number of a damaged one is not given again."""
+    names = [m for p in rulebooks_dir.glob("*.json") if (m := _FILE.match(p.name))]
+    return max((int(m["n"]) for m in names if m["id"] == rulebook_id), default=0) + 1
 
 
 def promote(rulebook_id: str, version: int, rulebooks_dir: Path) -> dict:
@@ -111,7 +118,7 @@ def promote(rulebook_id: str, version: int, rulebooks_dir: Path) -> dict:
     path = _path(rulebook_id, version, rulebooks_dir)
     if not path.exists():
         raise FileNotFoundError(f"{path.name} not found")
-    _status_path(rulebook_id, version, rulebooks_dir).write_text(json.dumps({"status": "approved"}) + "\n")
+    files.write_text(_status_path(rulebook_id, version, rulebooks_dir), json.dumps({"status": "approved"}) + "\n")
     for marker in (_off_path, _use_path):  # a newly approved version is meant to be used
         marker(rulebook_id, rulebooks_dir).unlink(missing_ok=True)
     return _load(path)
@@ -153,9 +160,7 @@ def use(rulebook_id: str, version: int, rulebooks_dir: Path) -> None:
     if version == max(known):
         marker.unlink(missing_ok=True)
     else:
-        tmp = marker.with_suffix(".use.tmp")
-        tmp.write_text(f"{version}\n")
-        os.replace(tmp, marker)
+        files.write_text(marker, f"{version}\n")
     switch(rulebook_id, True, rulebooks_dir)
 
 

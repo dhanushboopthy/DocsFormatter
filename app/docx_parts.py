@@ -22,6 +22,7 @@ R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 NS = {"w": W_NS, "r": R_NS}
 
 OLE_MAGIC = bytes.fromhex("D0CF11E0A1B11AE1")
+TOO_LARGE = "This Word file is too large or complex to process."
 
 
 class DocxError(Exception):
@@ -43,6 +44,9 @@ class Package:
     def xml(self, name: str) -> etree._Element:
         """Parse a part. Raises DocxError (names the part) if it is not well-formed."""
         try:
+            # Again here: a relationship can lead to a part whose name does not say that it is XML.
+            if self._zip.getinfo(name).file_size > settings.max_xml_mb * 1024 * 1024:
+                raise DocxError(TOO_LARGE)
             root = etree.fromstring(self.read(name), etree.XMLParser(resolve_entities=False, no_network=True))
         except (etree.XMLSyntaxError, KeyError) as e:
             raise DocxError(f"The file is damaged: {name} cannot be read ({e}).") from e
@@ -71,7 +75,7 @@ def open_package(path: Path) -> Package:
                 or sum(e.file_size for e in entries) > settings.max_uncompressed_mb * 1024 * 1024
                 or xml_size > settings.max_xml_mb * 1024 * 1024):
             z.close()
-            raise DocxError("This Word file is too large or complex to process.")
+            raise DocxError(TOO_LARGE)
         if any(e.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) for e in entries):
             z.close()
             raise zipfile.BadZipFile("a compression method Word does not use")
@@ -87,6 +91,12 @@ def open_package(path: Path) -> Package:
 def target_part(folder: str, target: str) -> str:
     """The part a relationship points to; `folder` is that of the part it belongs to."""
     return target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join(folder, target))
+
+
+def own_text(p: etree._Element) -> list[etree._Element]:
+    """The pieces of text of a paragraph, without those of a text box in it, which has paragraphs of its own."""
+    text, paragraph = "{%s}t" % W_NS, "{%s}p" % W_NS
+    return [t for t in p.iter(text) if next(t.iterancestors(paragraph)) is p]
 
 
 def whole(text: str | None, default: int = 0) -> int:
