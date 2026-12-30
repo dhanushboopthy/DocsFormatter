@@ -1,8 +1,10 @@
-// Manage: people and saved layouts. All server text goes in via textContent, never innerHTML.
+// Manage: people and saved layouts. Without accounts, as in the program for one computer, only the saved layouts.
+// All server text goes in via textContent, never innerHTML.
 
 import { $, api, chips, el, postJson, show, showPerson, svg } from "./api.js";
 
-const NOBODY = "Someone without an account";  // decided while sign-in was off
+let accounts = true;
+const nobody = () => accounts ? "Someone without an account" : "You";  // decided while sign-in was off
 
 function status(text, isError = false) {
   $("status").textContent = text;
@@ -111,7 +113,7 @@ function drawing(blocks) {
 let names = {};
 const nameOf = (id) => names[id] || id;
 const day = (at) => new Date(at * 1000).toLocaleDateString();
-const approvedBy = (x) => x.approved ? `${x.approved.who || NOBODY}, ${day(x.approved.at)}` : `Not recorded, saved ${day(x.saved_at)}`;
+const approvedBy = (x) => x.approved ? `${x.approved.who || nobody()},${day(x.approved.at)}` : `Not recorded, saved ${day(x.saved_at)}`;
 
 function layout(x) {
   const url = `/api/admin/layouts/${x.id}`;
@@ -167,16 +169,16 @@ function difference(settings, used) {
 
 function eventRow(e) {
   const when = new Date(e.at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-  return row(when, e.who || NOBODY, e.action[0].toUpperCase() + e.action.slice(1), `${nameOf(e.layout)} (version ${e.version})`);
+  return row(when, e.who || nobody(), e.action[0].toUpperCase() + e.action.slice(1), `${nameOf(e.layout)} (version ${e.version})`);
 }
 
 // ---- both ------------------------------------------------------------------------------------------------------
 
 async function load() {
-  const [people, layouts, history] = await Promise.all(
-    ["people", "layouts", "layouts/history"].map((list) => api(`/api/admin/${list}`)));
+  const [layouts, history, people] = await Promise.all(
+    ["layouts", "layouts/history", ...(accounts ? ["people"] : [])].map((list) => api(`/api/admin/${list}`)));
   names = Object.fromEntries(layouts.map((x) => [x.id, x.name]));
-  $("people").replaceChildren(...people.map(person));
+  if (people) $("people").replaceChildren(...people.map(person));
   $("layouts").replaceChildren(...layouts.map(layout));
   show("no-layouts", !layouts.length);
   await showVersions(layouts.find((x) => x.id === opened));
@@ -189,9 +191,10 @@ const press = chips("panes", (pane) => {
   ["people", "layouts"].forEach((p) => show(`pane-${p}`, p === pane));
   history.replaceState(null, "", pane === "layouts" ? "#layouts" : location.pathname);
 });
-if (location.hash === "#layouts") press("layouts");  // a refresh stays where it was
 
 try {
-  await showPerson();
+  accounts = (await showPerson()).signed_in;
+  show("panes", accounts);
+  press(!accounts || location.hash === "#layouts" ? "layouts" : "people");  // a refresh stays where it was
   await load();
 } catch (err) { status(err.message, true); }
